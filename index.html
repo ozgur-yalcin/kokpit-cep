@@ -896,7 +896,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Eşitle ekranında görünür
-const APP_BUILD = '2.0.1.11 / 20261108-2053';
+const APP_BUILD = '2.0.1.16 / 20261109-0151';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
@@ -979,13 +979,18 @@ function mergeDesktop(pkg) {
   if (wasPhone !== toPhone) n.mode = toPhone ? 'phone' : 'desktop';
   DATA.primary = toPhone ? 'phone' : 'desktop';
   if (Array.isArray(pkg.issues) && pkg.issues.length) DATA.issues = pkg.issues;
-  // Ana kaynak telefon: kayıt, izin ve hedefler burada; masaüstünden yalnızca Jira işleri alınır.
+  // Ana kaynak telefon: kayıt, izin ve hedefler burada; masaüstünden Jira işleri alınır ve yalnızca
+  // telefonda hiç kaydı olmayan geçmiş günler doldurulur (telefondaki günlere dokunulmaz).
   // (Moda ilk geçişte masaüstündeki veriler bir kez birleştirilir.)
-  if (wasPhone && toPhone) { n.issuesOnly = true; DATA.lastReceived = pkg.exported_at || new Date().toISOString(); save(); return n; }
-  if (Array.isArray(pkg.periods) && pkg.periods.length) DATA.periods = pkg.periods;
+  const phoneOwns = wasPhone && toPhone;
+  const hasRecords = ds => { const d = DATA.days[ds]; return !!d && ['sessions', 'breaks', 'duties', 'tasks'].some(k => (d[k] || []).length); };
+  const ownDays = phoneOwns ? new Set(Object.keys(DATA.days).filter(hasRecords)) : null;
+  if (phoneOwns) n.issuesOnly = true;
+  if (!phoneOwns && Array.isArray(pkg.periods) && pkg.periods.length) DATA.periods = pkg.periods;
   const t = v => v ? toMin(v) : null;
   const put = (key, recs, row) => (recs || []).forEach(r => {
     if (!r.day || !r.start) return;
+    if (ownDays && (ownDays.has(r.day) || r.day >= TODAY)) return;
     const d = DATA.days[r.day] || (DATA.days[r.day] = EMPTY_DAY());
     d[key] = d[key] || [];
     const [a, b, k] = row(r);
@@ -997,6 +1002,7 @@ function mergeDesktop(pkg) {
   put('breaks', pkg.breaks, r => [t(r.start), t(r.end), r.kind || 'Mola']);
   put('duties', pkg.duties, r => [t(r.start), t(r.end), r.label || '']);
   put('tasks', pkg.tasks, r => [t(r.start), t(r.end), r.issue_key]);
+  if (phoneOwns) { DATA.lastReceived = pkg.exported_at || new Date().toISOString(); save(); return n; }
   (pkg.leaves || []).forEach(l => {
     if (l.status === 'Reddedildi') return;
     const lv = { kind: l.kind, start: l.start_date, end: l.end_date || l.start_date, status: l.status || 'Onaylandı' };
@@ -1015,7 +1021,7 @@ function receiveFromDesktop(file) {
     try {
       const n = mergeDesktop(JSON.parse(reader.result));
       const mode = n.mode === 'phone' ? ' • Ana kaynak artık telefon' : n.mode === 'desktop' ? ' • Ana kaynak artık bilgisayar' : '';
-      toast(n.issuesOnly ? `Masaüstünden Jira işleri alındı (${(DATA.issues || []).length}); kayıtlar telefonda` + mode
+      toast(n.issuesOnly ? `Masaüstünden Jira işleri alındı (${(DATA.issues || []).length})${n.added ? `; telefonda olmayan geçmiş günlerden ${n.added} kayıt eklendi` : '; kayıtlar telefonda'}` + mode
         : `Masaüstünden alındı: ${n.added} kayıt, ${n.leaves} izin eklendi${n.closed ? `, ${n.closed} açık kayıt kapandı` : ''}${mode}`); render();
     } catch (e) { toast(e.message || 'Dosya okunamadı'); }
   };
@@ -1029,13 +1035,13 @@ function viewSync() {
     <h2>Masaüstü Kokpit ile eşitleme</h2>
     <div class="facts"><div><span>Ana kaynak</span><b>${isPhonePrimary() ? 'Telefon (bu uygulama)' : 'Bilgisayar (Kokpit)'}</b></div></div>
     <p class="note">${isPhonePrimary()
-      ? 'Kayıt, izin ve hedefler burada tutulur ve düzenlenir. <b>Kokpit\'e gönder</b> dosyası masaüstündeki verilerin yerine geçer; masaüstünden yalnızca Jira işleri alınır.'
+      ? 'Kayıt, izin ve hedefler burada tutulur ve düzenlenir. <b>Kokpit\'e gönder</b> dosyası masaüstündeki verilerin yerine geçer; masaüstünden Jira işleri ve telefonda hiç olmayan geçmiş günler alınır.'
       : 'Ana kaynak masaüstünde seçilir (Ayarlar › Çalışma Hedefleri) ve "Telefona Gönder" dosyasıyla buraya gelir.'}</p>
     <p class="note">Kayıtlar telefonda tutulur, internet gerekmez. Kayıtlar masaüstüne iki yolla gider: dosya olarak paylaşarak ya da metin olarak kopyalayıp yapıştırarak.</p>
     <div class="list">
       <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın; daha önce alınanlar tekrar eklenmez, farklı olanlar orada sorulur.</span><span></span></div>
       <div class="item"><span class="t">1b</span><span class="d" style="white-space:normal"><b>Paylaşım çalışmazsa — Kayıtları kopyala:</b> kayıtlar panoya metin olarak kopyalanır. Kendinize WhatsApp/e-posta ile mesaj olarak gönderin; masaüstünde Dosyadan Aktar › <b>Panodan yapıştır</b>'a yapıştırın.</span><span></span></div>
-      <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Hedefler, Jira işleri, izinler ve son 60 günün kayıtları gelir.</span><span></span></div>
+      <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Hedefler, Jira işleri, izinler ve tüm geçmiş kayıtlar gelir (aynı kayıtlar tekrar eklenmez). Ana kaynak telefonken yalnızca Jira işleri ve telefonda hiç olmayan geçmiş günler alınır.</span><span></span></div>
     </div>
     <div class="grid2">
       <button class="btn primary" type="button" id="send-file" style="grid-column:auto">Kokpit'e gönder</button>
