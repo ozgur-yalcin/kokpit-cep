@@ -896,7 +896,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Eşitle ekranında görünür
-const APP_BUILD = '2.0.1.16 / 20261109-0151';
+const APP_BUILD = '2.0.1.17 / 20261109-0159';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
@@ -910,10 +910,28 @@ function phonePackage() {
   });
   out.leaves = DATA.leaves.map(l => ({ kind: l.kind, start_date: l.start, end_date: l.end, start_time: l.from || null, end_time: l.to || null, status: l.status || 'Onaylandı' }));
   out.primary = isPhonePrimary() ? 'phone' : 'desktop';
-  if (isPhonePrimary() && DATA.periods && DATA.periods.length) out.periods = DATA.periods;
+  out.primary_changed_at = DATA.primaryChangedAt || '';
+  // Hedefler telefondayken (ya da telefon ana kaynağı bilgisayara yeni geri verdiyse) masaüstüne gider
+  if ((isPhonePrimary() || DATA.primaryChangedBy === 'phone') && DATA.periods && DATA.periods.length) out.periods = DATA.periods;
   return out;
 }
 const isPhonePrimary = () => DATA.primary === 'phone';
+const nowStamp = () => { const d = new Date(); return `${TODAY}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+// Ana kaynak Cep'te de seçilebilir; seçim zamanı dosyayla gider, masaüstü ile hangisi daha yeniyse o geçerli olur
+function setPrimary(value) {
+  if ((value === 'phone') === isPhonePrimary()) return;
+  const msg = value === 'phone'
+    ? 'Ana kaynak Telefon olsun mu?\n\nKayıt, izin ve hedefler burada tutulur ve düzenlenir. Masaüstüne bildirmek için "Kokpit\'e gönder" dosyasını masaüstünde Dosyadan Aktar ile açın: masaüstü telefondaki kayıtları birleştirir (hiçbir şey silinmez) ve telefon moduna geçer; o andan sonra düzenleme yalnızca burada yapılır.'
+      + (DATA.lastReceived ? '' : '\n\nNot: Masaüstünden henüz hiç dosya alınmamış. Önce masaüstündeki geçmişi almak için "Masaüstünden al" kullanmanız önerilir.')
+    : 'Ana kaynak Bilgisayar olsun mu?\n\n"Kokpit\'e gönder" dosyası masaüstünde açılınca telefondaki son kayıt, izin ve hedefler masaüstüne yazılır ve düzenleme masaüstüne geçer. Telefonda kayıt tutmaya devam edebilirsiniz; sonraki dosyalar birleştirilerek aktarılır.';
+  if (!confirm(msg)) return;
+  DATA.primary = value;
+  DATA.primaryChangedAt = nowStamp();
+  DATA.primaryChangedBy = 'phone';
+  save();
+  toast(`Ana kaynak: ${value === 'phone' ? 'Telefon' : 'Bilgisayar'} • Masaüstüne bildirmek için "Kokpit'e gönder"`);
+  render();
+}
 // Telefon ana kaynakken hedef düzenleme: bugünü kapsayan dönem güncellenir (yoksa varsayılandan oluşturulur)
 function editablePeriod() {
   DATA.periods = DATA.periods || [];
@@ -975,7 +993,12 @@ function mergeDesktop(pkg) {
   if (!pkg || pkg.format !== FORMAT || pkg.direction !== 'masaustu') throw new Error('Bu dosya masaüstü Kokpit\'in "Telefona Gönder" dosyası değil');
   if ((pkg.version || 0) > 1) throw new Error('Dosya daha yeni bir Kokpit sürümünden; Kokpit Cep\'i güncelleyin');
   const n = { added: 0, closed: 0, leaves: 0, mode: '' };
-  const wasPhone = isPhonePrimary(), toPhone = pkg.primary === 'phone';
+  const wasPhone = isPhonePrimary();
+  // En son yapılan ana kaynak seçimi geçerli: Cep'teki seçim masaüstünün dosyasındakinden yeniyse korunur
+  const pkgStamp = pkg.primary_changed_at || '', ownStamp = DATA.primaryChangedAt || '';
+  const keepOwn = DATA.primaryChangedBy === 'phone' && ownStamp && ownStamp > pkgStamp;
+  const toPhone = keepOwn ? wasPhone : pkg.primary === 'phone';
+  if (!keepOwn) { DATA.primaryChangedAt = pkgStamp || ownStamp; DATA.primaryChangedBy = 'desktop'; }
   if (wasPhone !== toPhone) n.mode = toPhone ? 'phone' : 'desktop';
   DATA.primary = toPhone ? 'phone' : 'desktop';
   if (Array.isArray(pkg.issues) && pkg.issues.length) DATA.issues = pkg.issues;
@@ -1033,10 +1056,15 @@ function viewSync() {
   return viewInstall() + `
   <section class="panel">
     <h2>Masaüstü Kokpit ile eşitleme</h2>
-    <div class="facts"><div><span>Ana kaynak</span><b>${isPhonePrimary() ? 'Telefon (bu uygulama)' : 'Bilgisayar (Kokpit)'}</b></div></div>
+    <span class="label">Zaman verisinin ana kaynağı</span>
+    <div class="seg" role="group" aria-label="Ana kaynak">
+      <button type="button" data-primary="phone" aria-pressed="${isPhonePrimary()}">Telefon (Cep)</button>
+      <button type="button" data-primary="desktop" aria-pressed="${!isPhonePrimary()}">Bilgisayar</button>
+    </div>
+    ${DATA.primaryChangedBy === 'phone' && (!DATA.lastSent || DATA.lastSent < (DATA.primaryChangedAt || '').slice(0, 16)) ? `<p class="note"><b>Masaüstüne henüz gönderilmedi:</b> seçim ${stamp(DATA.primaryChangedAt)} tarihinde burada yapıldı. "Kokpit'e gönder" dosyasını masaüstünde Dosyadan Aktar ile açın; masaüstü bu seçime geçer.</p>` : ''}
     <p class="note">${isPhonePrimary()
       ? 'Kayıt, izin ve hedefler burada tutulur ve düzenlenir. <b>Kokpit\'e gönder</b> dosyası masaüstündeki verilerin yerine geçer; masaüstünden Jira işleri ve telefonda hiç olmayan geçmiş günler alınır.'
-      : 'Ana kaynak masaüstünde seçilir (Ayarlar › Çalışma Hedefleri) ve "Telefona Gönder" dosyasıyla buraya gelir.'}</p>
+      : 'Kayıtlar masaüstünde düzenlenir; telefondaki kayıtlar gönderilince birleştirilir.'} Ana kaynak burada ya da masaüstünde (Ayarlar › Çalışma Hedefleri) seçilebilir; dosya alışverişinde en son yapılan seçim geçerli olur.</p>
     <p class="note">Kayıtlar telefonda tutulur, internet gerekmez. Kayıtlar masaüstüne iki yolla gider: dosya olarak paylaşarak ya da metin olarak kopyalayıp yapıştırarak.</p>
     <div class="list">
       <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın; daha önce alınanlar tekrar eklenmez, farklı olanlar orada sorulur.</span><span></span></div>
@@ -1265,9 +1293,11 @@ function render() {
   if (reset) reset.onclick = () => { if (!confirm('Telefondaki kayıtlar silinip örnek veri yüklensin mi?')) return; rng = 11; DATA = seed(); save(); toast('Örnek veri yüklendi'); render(); };
   const clear = document.getElementById('clear-data');
   if (clear) clear.onclick = () => { if (!confirm('Telefondaki tüm kayıtlar silinsin mi? Masaüstüne gönderilmemiş kayıtlar kaybolur.')) return;
-    DATA = { days: {}, leaves: [], periods: DATA.periods, issues: DATA.issues, lastReceived: DATA.lastReceived }; save(); toast('Kayıtlar silindi'); render(); };
+    DATA = { days: {}, leaves: [], periods: DATA.periods, issues: DATA.issues, lastReceived: DATA.lastReceived,
+             primary: DATA.primary, primaryChangedAt: DATA.primaryChangedAt, primaryChangedBy: DATA.primaryChangedBy }; save(); toast('Kayıtlar silindi'); render(); };
   const send = document.getElementById('send-file');
   if (send) send.onclick = sendToDesktop;
+  document.querySelectorAll('[data-primary]').forEach(b => b.onclick = () => setPrimary(b.dataset.primary));
   const tgSave = document.getElementById('tg-save');
   if (tgSave) tgSave.onclick = saveTargets;
   const recv = document.getElementById('recv-file');
