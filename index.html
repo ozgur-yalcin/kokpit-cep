@@ -230,6 +230,36 @@ tr[data-day] { cursor: pointer; }
 .swatch b { position: absolute; left: 8px; bottom: 8px; width: 46%; height: 12px; border-radius: 6px; }
 .swatch u { position: absolute; right: 8px; bottom: 8px; width: 18px; height: 18px; border-radius: 50%; }
 @media (prefers-reduced-motion: reduce) { .ring .fill, .btn, .tabs button { transition: none; } }
+/* hidden özniteliği display veren sınıflarda (.grid2, .field) etkisiz kalıyordu */
+[hidden] { display: none !important; }
+button.chip { border: 0; cursor: pointer; }
+.field input:disabled { opacity: .6; }
+.lv-form { display: flex; flex-direction: column; gap: 10px; }
+.kind-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kind-chips button { border: 1px solid var(--line); background: var(--panel-2); border-radius: 999px; padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.kind-chips button[aria-pressed="true"] { border-color: var(--tone); color: var(--fg); background: color-mix(in srgb, var(--tone) 20%, var(--panel-2)); }
+.lv-sum { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); font-size: 13px; border-left: 4px solid var(--tone, var(--accent)); }
+.lv-sum.bad { border-left-color: var(--bad); color: var(--bad); }
+.lv-total { display: flex; gap: 22px; align-items: flex-end; }
+.lv-total b { display: block; font-family: var(--font-num); font-size: 30px; line-height: 1; }
+.lv-total span { font-size: 12px; color: var(--muted); }
+.lv-kinds { display: flex; flex-direction: column; gap: 6px; }
+.lv-kind { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+.lv-kind i { width: 10px; height: 10px; border-radius: 50%; background: var(--tone); }
+.lv-kind b { font-family: var(--font-num); font-weight: 600; }
+.lv-list { display: flex; flex-direction: column; gap: 8px; }
+.lv-card { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; text-align: left; width: 100%; padding: 10px 12px 10px 10px;
+  border: 1px solid var(--line); border-left: 4px solid var(--tone); border-radius: 12px; background: var(--panel-2); }
+.lv-date { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.lv-date b { font-family: var(--font-num); font-size: 20px; }
+.lv-date small { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.lv-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lv-body b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-body small { color: var(--muted); font-size: 12px; }
+.set-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 12px 0; font-size: 14px; }
+.set-row:last-child { border-bottom: 0; }
+.set-row small { display: block; color: var(--muted); font-size: 12px; }
+.set-row > span:last-child { color: var(--muted); font-size: 13px; }
   .tg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tg-grid .field, .tg-grid input { min-width: 0; width: 100%; box-sizing: border-box; }
   .tg-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
@@ -380,7 +410,7 @@ function daySummary(ds) {
   const breaks = open(d.breaks.map(b => [b[0], b[1]]));
   const active = subtract(sessions, breaks);
   const activeMin = total(active);
-  const leavesToday = DATA.leaves.filter(l => l.start <= ds && ds <= l.end);
+  const leavesToday = DATA.leaves.filter(l => l.start <= ds && ds <= l.end && l.status !== 'Reddedildi');
   const full = leavesToday.some(l => !l.from);
   const leaveIv = leavesToday.filter(l => l.from).map(l => [toMin(l.from), toMin(l.to)]);
   const hourly = total(subtract(leaveIv, active));        // çalışmayla çakışan izin iki kez sayılmaz
@@ -412,6 +442,18 @@ function daySummary(ds) {
 const STATUS = { ok: ['Hedefte', 'ok'], under: ['Az eksik', 'warn'], low: ['Eksik', 'bad'], missing: ['Kayıt yok', 'bad'],
   leave: ['İzinli', 'info'], progress: ['Devam ediyor', 'live'], off: ['Çalışma günü değil', ''], extra: ['Ek çalışma', 'info'], future: ['', ''] };
 const chip = (text, tone = '') => text ? `<span class="chip ${tone}">${text}</span>` : '';
+// Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır (hesapta günün hedefi kadar)
+const workSpan = ds => { const [a, b] = times(ds); return a && b ? `${a}–${b}` : ''; };
+const isWorkday = ds => periodFor(ds).workdays[weekday(ds)] === '1';
+function leaveDays(l) {
+  let n = 0, d = l.start;
+  for (let i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) n++;
+  return n;
+}
+const leaveTone = k => /Yıllık/.test(k) ? 'var(--accent)' : /Saatlik/.test(k) ? 'var(--blue)' : /Akademik/.test(k) ? 'var(--accent-2)'
+  : /Tedavi|Hastalık|Rapor/.test(k) ? 'var(--bad)' : /Görev/.test(k) ? 'var(--ok)' : /Tatil|Telafi/.test(k) ? 'var(--warn)' : 'var(--muted)';
+const mon = ds => MONTHS[+ds.slice(5, 7) - 1].slice(0, 3);
+const dayMon = ds => `${+ds.slice(8)} ${mon(ds)}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /* ---------- Durum ve eylemler ---------- */
@@ -482,10 +524,12 @@ const ICONS = {
   takvim: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   izin: '<path d="M4 20h16M7 20c0-6 2-10 5-12 3 2 5 6 5 12M12 8V4"/>',
   rapor: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-  esitle: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5"/>'
+  ayarlar: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.8h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1.1z"/>'
 };
-const TABS = [['bugun', 'Bugün'], ['takvim', 'Takvim'], ['izin', 'İzin'], ['rapor', 'Rapor'], ['esitle', 'Eşitle']];
-let tab = TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'bugun';
+const TABS = [['bugun', 'Bugün'], ['takvim', 'Takvim'], ['izin', 'İzin'], ['rapor', 'Rapor'], ['ayarlar', 'Ayarlar']];
+// Eski kısayol ve yer imleri "#esitle" ile açılır: Ayarlar'a yönlenir
+const hashTab = () => location.hash.slice(1) === 'esitle' ? 'ayarlar' : location.hash.slice(1);
+let tab = TABS.some(([k]) => k === hashTab()) ? hashTab() : 'bugun';
 let calMonth = TODAY.slice(0, 7);
 
 function renderTabs() {
@@ -564,11 +608,13 @@ function viewToday() {
     ...d.duties.flatMap(([a, b, k]) => [[a, `Göreve çıkış${k ? ` · ${k}` : ''}`, 'var(--accent-2)'], ...(b != null ? [[b, `Görevden dönüş (${dur(b - a)})`, 'var(--accent-2)']] : [])]),
     ...d.tasks.map(([a, b, k]) => [a, `${k} ${b != null ? `(${dur(b - a)})` : '— çalışıyor'}`, 'var(--blue)'])
   ].sort((x, y) => y[0] - x[0]);
-  const sample = DATA.sample === true ? `<section class="panel" style="border-color:var(--warn)"><div class="row"><span><b>Örnek veri gösteriliyor</b><br><small style="color:var(--muted)">Buradaki kayıtlar gerçek değil. Kendi kayıtlarınıza başlamak için silin ya da Eşitle › Masaüstünden al ile kayıtlarınızı getirin.</small></span>
+  const sample = DATA.sample === true ? `<section class="panel" style="border-color:var(--warn)"><div class="row"><span><b>Örnek veri gösteriliyor</b><br><small style="color:var(--muted)">Buradaki kayıtlar gerçek değil. Kendi kayıtlarınıza başlamak için silin ya da Ayarlar › Masaüstünden al ile kayıtlarınızı getirin.</small></span>
     <button class="btn" type="button" id="start-fresh" style="min-height:40px">Kendi kayıtlarıma başla</button></div></section>` : '';
   return sample + viewStale() + viewReminders() + `
   <section class="panel hero" aria-label="Bugünkü çalışma">
-    <div class="row">${chip(state[0], state[1])} ${chip(STATUS[s.status][0], STATUS[s.status][1])}</div>
+    <div class="row">${chip(state[0], state[1])} ${s.full
+      ? `<button type="button" class="chip info" data-leave="${(s.leaves.find(l => !l.from) || {}).id}" aria-label="Bugünkü izni aç">İzinli · ${esc((s.leaves.find(l => !l.from) || {}).kind || '')}</button>`
+      : chip(STATUS[s.status][0], STATUS[s.status][1])}</div>
     <div class="gauge">
       <svg class="ring" viewBox="0 0 132 132" role="img" aria-label="Hedefin yüzde ${Math.round(pct * 100)}'i">
         <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent-2)"/></linearGradient></defs>
@@ -638,26 +684,45 @@ function viewCalendar() {
   <p class="note">Bir güne dokununca o günün kayıtları ve hesabı açılır.</p>`;
 }
 
+function leaveCard(l) {
+  const now = l.start <= TODAY && TODAY <= l.end, n = l.from ? 0 : leaveDays(l), span = workSpan(l.start);
+  const detail = l.from ? `${l.from}–${l.to} · ${dur(toMin(l.to) - toMin(l.from))}`
+    : l.end !== l.start ? `${dayMon(l.start)} – ${dayMon(l.end)} · ${n} iş günü`
+    : n ? `Tam gün${span ? ` · ${span}` : ''}` : 'Tam gün · çalışma günü değil';
+  return `<button type="button" class="lv-card" data-leave="${l.id}" style="--tone:${leaveTone(l.kind)}" aria-label="${esc(l.kind)} ${l.start} düzenle">
+    <span class="lv-date"><b>${+l.start.slice(8)}</b><small>${mon(l.start)}</small></span>
+    <span class="lv-body"><b>${esc(l.kind)}</b><small>${detail}</small></span>
+    ${now ? chip('bugün', 'live') : l.start > TODAY ? chip('planlı', 'info') : chip(l.from ? 'saatlik' : 'tam gün')}</button>`;
+}
 function viewLeave() {
   const year = TODAY.slice(0, 4);
-  const sums = {};
-  DATA.leaves.filter(l => l.start.startsWith(year)).forEach(l => {
+  const sums = {}, all = { days: 0, min: 0 };
+  DATA.leaves.filter(l => l.start.startsWith(year) && l.status !== 'Reddedildi').forEach(l => {
     const r = sums[l.kind] || (sums[l.kind] = { days: 0, min: 0 });
-    if (l.from) r.min += toMin(l.to) - toMin(l.from);
-    else for (let d = l.start; d <= l.end; d = addDays(d, 1)) if (periodFor(d).workdays[weekday(d)] === '1') r.days++;
+    if (l.from) { const m = toMin(l.to) - toMin(l.from); r.min += m; all.min += m; }
+    else { const n = leaveDays(l); r.days += n; all.days += n; }
   });
-  const list = [...DATA.leaves].sort((a, b) => b.start.localeCompare(a.start));
+  const amount = v => `${v.days ? `${v.days} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}` || '—';
+  const list = [...DATA.leaves].sort((a, b) => b.start.localeCompare(a.start) || (b.from || '').localeCompare(a.from || ''));
+  const coming = list.filter(l => l.end >= TODAY).reverse();
+  const past = list.filter(l => l.end < TODAY);
+  const thisYear = past.filter(l => l.start.startsWith(year));
+  const older = {};
+  past.filter(l => !l.start.startsWith(year)).forEach(l => (older[l.start.slice(0, 4)] = older[l.start.slice(0, 4)] || []).push(l));
   return `
-  <section class="panel">
-    <div class="row"><span class="label">${year} özeti</span><button class="btn" type="button" data-sheet="leave" style="min-height:36px;padding:6px 12px">İzin ekle</button></div>
-    <div class="grid2">${Object.entries(sums).map(([k, v]) => `<div class="stat"><b>${v.days ? `${v.days} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}</b><span>${esc(k)}</span></div>`).join('') || '<p class="note">Bu yıl izin yok.</p>'}</div>
+  <section class="panel hero" aria-label="${year} izin özeti">
+    <div class="row"><span class="label">${year} izinleri</span>${chip(`${Object.values(sums).length} tür`)}</div>
+    <div class="lv-total"><div><b>${all.days}</b><span>tam gün (iş günü)</span></div><div><b>${all.min ? hm(all.min) : '0'}</b><span>saatlik izin (saat)</span></div></div>
+    <div class="lv-kinds">${Object.entries(sums).sort((a, b) => (b[1].days * 600 + b[1].min) - (a[1].days * 600 + a[1].min)).map(([k, v]) =>
+      `<div class="lv-kind" style="--tone:${leaveTone(k)}"><i></i><span>${esc(k)}</span><b>${amount(v)}</b></div>`).join('') || '<p class="note">Bu yıl izin yok.</p>'}</div>
+    <button class="btn primary" type="button" data-sheet="leave">İzin ekle</button>
   </section>
+  ${coming.length ? `<section class="panel"><span class="label">Bugün ve yaklaşan</span><div class="lv-list">${coming.map(leaveCard).join('')}</div></section>` : ''}
   <section class="panel">
-    <span class="label">Kayıtlar</span>
-    <div class="list">${list.map(l => `<button type="button" class="item tap" data-leave="${l.id}" aria-label="${esc(l.kind)} ${l.start} düzenle"><span class="t">${l.start.slice(8)}.${l.start.slice(5, 7)}</span>
-      <span class="d">${esc(l.kind)}${l.end !== l.start ? ` · ${l.end.slice(8)}.${l.end.slice(5, 7)}'e kadar` : ''}</span>
-      ${l.from ? chip(`${l.from}–${l.to}`, 'info') : chip(l.start > TODAY ? 'planlı' : 'tam gün', l.start > TODAY ? 'live' : 'info')}</button>`).join('')}</div>
-    <p class="note">Düzeltmek veya silmek için bir izne dokunun.</p>
+    <span class="label">${year} · geçmiş</span>
+    <div class="lv-list">${thisYear.map(leaveCard).join('') || '<p class="note">Bu yıl geçmiş izin yok.</p>'}</div>
+    ${Object.keys(older).sort().reverse().map(y => `<details><summary class="label" style="cursor:pointer;padding:8px 0">${y} · ${older[y].length} izin</summary><div class="lv-list">${older[y].map(leaveCard).join('')}</div></details>`).join('')}
+    <p class="note">Düzeltmek veya silmek için bir izne dokunun. Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır.</p>
   </section>`;
 }
 
@@ -694,7 +759,7 @@ function viewReport() {
         <td class="n" style="color:${r.diff >= 0 ? 'var(--ok)' : r.partial ? 'var(--muted)' : 'var(--bad)'}">${r.diff >= 0 ? '+' : '−'}${hm(Math.abs(r.diff))}</td>
         <td class="n">${hm(r.ot)}</td><td class="n">${r.late} / ${r.early}</td></tr>`).join('')}</tbody>
     </table></div>
-    <p class="note">Haftalık hedef ${dur(periodFor(TODAY).weeklyTarget * 60)}${DATA.periods ? ' (hedef dönemi: Eşitle › Hedefler)' : ' (varsayılan hedef)'}. Ek mesai, haftalık hedefin üstündeki süredir.</p>
+    <p class="note">Haftalık hedef ${dur(periodFor(TODAY).weeklyTarget * 60)}${DATA.periods ? ' (hedef dönemi: Ayarlar › Çalışma saatleri)' : ' (varsayılan hedef)'}. Ek mesai, haftalık hedefin üstündeki süredir.</p>
   </section>`;
 }
 
@@ -716,7 +781,7 @@ function saveFile(name, text, mime, shareName) {
 const fileError = e => {
   if (e && (e.name === 'AbortError' || e.code === 'declined')) return;
   toast(e && e.code === 'rate_limited' ? 'Önceki kaydetme penceresi hâlâ açık'
-    : `Dosya gönderilemedi${e && (e.message || e.name) ? `: ${e.message || e.name}` : ''}. Eşitle › Dosya içeriği › Panoya kopyala ile de aktarabilirsiniz.`);
+    : `Dosya gönderilemedi${e && (e.message || e.name) ? `: ${e.message || e.name}` : ''}. Ayarlar › Dosya içeriği › Panoya kopyala ile de aktarabilirsiniz.`);
 };
 
 /* ---------- Tarih aralığı raporu (Lüfer "Tarih Aralığı Raporu") ---------- */
@@ -884,7 +949,7 @@ function sheetReminders() {
 let installPrompt = null;
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (tab === 'esitle') render(); });
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (tab === 'ayarlar') render(); });
 window.addEventListener('appinstalled', () => { installPrompt = null; toast('Kokpit Cep ana ekrana eklendi'); render(); });
 // claude.ai önizlemesinde (window.claude) ve dosyadan açılışta çevrimdışı önbellek kurulmaz
 if ('serviceWorker' in navigator && !(window.claude && window.claude.use) && /^https:$|^http:$/.test(location.protocol)
@@ -909,8 +974,8 @@ function bindInstall(view) {
 
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
-// Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Eşitle ekranında görünür
-const APP_BUILD = '2.1.1.29 / 20261210-0901';
+// Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Ayarlar ekranında görünür
+const APP_BUILD = '2.1.1.35 / 20261210-2355';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
@@ -930,38 +995,11 @@ function phonePackage() {
   if (DATA.periods && DATA.periods.length) out.periods = DATA.periods;
   return out;
 }
-// Güvenilir kaynak (kullanıcı, 2026-12-10): kayıtlar hem telefonda hem bilgisayarda tutulur ve iki tarafta da
-// düzenlenir. "Kayıt konumu / ana kaynak" kaldırıldı; yerine hangisindeki kaydın daha güvenilir olduğu sorulur.
-// Bu bilgi yalnızca EŞLEŞMEYEN kayıtlarda tercih için kullanılır (masaüstünde aktarımda, burada Masaüstünden al'da).
-// Saklama alanları eski adlarıyla kaldı: DATA.primary ('phone' | 'desktop'), DATA.primaryChangedAt (boş: seçilmedi).
+// Güvenilir kaynak telefonda sorulmaz ve seçilmez (kullanıcı, 2026-12-10): seçim yalnızca masaüstünde yapılır.
+// Masaüstü dosyasıyla gelen seçim saklanır (DATA.primary, DATA.primaryChangedAt) ve eşleşmeyen kayıtlarda uygulanır;
+// "Kokpit'e gönder" dosyası aynı değeri geri taşır, böylece masaüstündeki seçim değişmez.
 const trustChosen = () => !!DATA.primaryChangedAt;
 const phoneTrusted = () => trustChosen() && DATA.primary === 'phone';
-const trustLabel = () => !trustChosen() ? 'seçilmedi' : phoneTrusted() ? 'Telefon' : 'Bilgisayar';
-const nowStamp = () => { const d = new Date(); return `${TODAY}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-// Seçim zamanı dosyayla gider; masaüstü ile hangisi daha yeniyse o geçerli olur
-function setPrimary(value) {
-  if (trustChosen() && DATA.primary === value) return;
-  DATA.primary = value;
-  DATA.primaryChangedAt = nowStamp();
-  DATA.primaryChangedBy = 'phone';
-  save();
-  toast(`Güvenilir kaynak: ${value === 'phone' ? 'Telefon' : 'Bilgisayar'} • Masaüstü bir sonraki "Kokpit'e gönder" dosyasıyla öğrenir`);
-  render();
-}
-// Gönderimden önce seçim yoksa sorulur; düğmeye dokunuş paylaşım menüsünü açmak için yeterlidir (bekleme yok)
-function askTrustThen(next) {
-  if (trustChosen()) { next(); return; }
-  openSheet(`<h3>Hangisindeki kayıtlar daha güvenilir?</h3>
-    <p class="note">Kayıtları hem telefonda hem bilgisayarda tutabilirsiniz. Bir kayıt iki tarafta farklıysa masaüstü, burada seçtiğiniz taraftakini esas alır. İstediğiniz zaman Eşitle ekranından değiştirebilirsiniz.</p>
-    <div class="picker">
-      <button type="button" data-trust="phone"><b>📱</b>Telefondaki daha güncel ve doğru</button>
-      <button type="button" data-trust="desktop"><b>💻</b>Bilgisayardaki daha güncel ve doğru</button>
-    </div>`,
-    close => document.querySelectorAll('[data-trust]').forEach(b => b.onclick = () => {
-      DATA.primary = b.dataset.trust; DATA.primaryChangedAt = nowStamp(); DATA.primaryChangedBy = 'phone'; save();
-      close(); next();
-    }));
-}
 // Hedef düzenleme: bugünü kapsayan dönem güncellenir (yoksa varsayılandan oluşturulur)
 function editablePeriod() {
   DATA.periods = DATA.periods || [];
@@ -980,7 +1018,8 @@ function viewTargetEditor() {
   const P = periodFor(TODAY), sat = dayHourOf(P.dayHours[5]), st = P.dayTimes[5] || [];
   return `
   <section class="panel">
-    <span class="label">Hedefler${P.name ? ` · ${esc(P.name)}` : ''}</span>
+    <h2>Çalışma saatleri ve hedefler</h2>
+    ${P.name ? `<span class="label">${esc(P.name)}</span>` : ''}
     <div class="grid2 tg-grid">
       <label class="field">Günlük hedef (saat)<input type="number" min="0" max="24" step="0.25" id="tg-daily" value="${P.dailyMin}"></label>
       <label class="field">Haftalık hedef (saat)<input type="number" min="0" max="100" step="0.25" id="tg-weekly" value="${P.weeklyTarget}"></label>
@@ -993,10 +1032,9 @@ function viewTargetEditor() {
     </div>
     <span class="label">Çalışma günleri</span>
     <div class="tg-days">${WD.map((d, i) => `<label><input type="checkbox" data-wd="${i}" ${P.workdays[i] === '1' ? 'checked' : ''}>${d}</label>`).join('')}</div>
-    <button class="btn primary" type="button" id="tg-save">Hedefleri kaydet</button>
-    <p class="note">${phoneTrusted() ? 'Telefon güvenilir seçili: bu hedefler "Kokpit\'e gönder" dosyasıyla masaüstündekilerin yerine geçer.'
-      : trustChosen() ? 'Bilgisayar güvenilir seçili: "Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'
-      : 'Güvenilir kaynak seçilmedi: "Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'}</p>
+    <button class="btn primary" type="button" id="tg-save">Kaydet</button>
+    <p class="note">Geç giriş, erken çıkış ve tam gün izin bu saatlere göre hesaplanır. ${phoneTrusted() ? 'Bu ayarlar "Kokpit\'e gönder" dosyasıyla masaüstüne de gider.'
+      : '"Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'}</p>
   </section>`;
 }
 function saveTargets() {
@@ -1011,7 +1049,7 @@ function saveTargets() {
     if (v('tg-sat') === '') delete p.day_hours[5]; else p.day_hours[5] = num('tg-sat', 0, 24);
     if (v('tg-sat-out')) p.day_times[5] = [(p.day_times[5] || [])[0] || p.entry_by, v('tg-sat-out')]; else delete p.day_times[5];
   } catch (e) { toast(e.message); return; }
-  save(); toast(phoneTrusted() ? 'Hedefler kaydedildi; masaüstüne "Kokpit\'e gönder" ile gider' : 'Hedefler kaydedildi'); render();
+  save(); toast('Çalışma saatleri ve hedefler kaydedildi'); render();
 }
 function sendToDesktop() {
   let p;
@@ -1088,36 +1126,28 @@ function receiveFromDesktop(file) {
   reader.onload = () => {
     try {
       const n = mergeDesktop(JSON.parse(reader.result));
-      const mode = n.mode ? ` • Güvenilir kaynak artık ${n.mode === 'phone' ? 'telefon' : 'bilgisayar'}` : '';
       toast(`Masaüstünden alındı: ${n.added} kayıt, ${n.leaves} izin eklendi${n.closed ? `, ${n.closed} açık kayıt kapandı` : ''}`
-        + (n.replaced ? `; eşleşmeyen ${n.replaced} kayıtta bilgisayardaki alındı` : '') + (n.kept ? `; eşleşmeyen ${n.kept} kayıtta telefondaki korundu` : '') + mode); render();
+        + (n.replaced ? `; eşleşmeyen ${n.replaced} kayıtta bilgisayardaki alındı` : '') + (n.kept ? `; eşleşmeyen ${n.kept} kayıtta telefondaki korundu` : '')); render();
     } catch (e) { toast(e instanceof SyntaxError ? 'Dosya okunamadı: bu bir Kokpit dosyası değil' : e.message || 'Dosya okunamadı'); }
   };
   reader.onerror = () => toast('Dosya okunamadı');
   reader.readAsText(file);
 }
 const stamp = v => v ? `${v.slice(8, 10)}.${v.slice(5, 7)} ${v.slice(11, 16)}` : 'henüz yok';
-function viewSync() {
+function viewSettings() {
   const pkg = phonePackage();
-  return viewInstall() + `
+  const remOn = Object.values((DATA.reminders || {}).on || {}).filter(Boolean).length;
+  return viewInstall() + viewTargetEditor() + `
+  <section class="panel">
+    <h2>Görünüm ve hatırlatmalar</h2>
+    <div class="list">
+      <button type="button" class="set-row" id="set-theme"><span>Tema<small>Renk düzenini seçin</small></span><span>›</span></button>
+      <button type="button" class="set-row" id="set-rem"><span>Hatırlatmalar<small>Giriş, mola ve çıkış bildirimleri</small></span><span>${remOn ? `${remOn} açık ` : ''}›</span></button>
+    </div>
+  </section>
   <section class="panel">
     <h2>Masaüstü Kokpit ile eşitleme</h2>
-    <span class="label">Hangisindeki kayıtlar daha güvenilir?</span>
-    <div class="seg" role="group" aria-label="Güvenilir kaynak">
-      <button type="button" data-primary="phone" aria-pressed="${phoneTrusted()}">Telefon (Cep)</button>
-      <button type="button" data-primary="desktop" aria-pressed="${trustChosen() && !phoneTrusted()}">Bilgisayar</button>
-    </div>
-    ${DATA.primaryChangedBy === 'phone' && trustChosen() && (!DATA.lastSent || DATA.lastSent < DATA.primaryChangedAt.slice(0, 16)) ? `<p class="note"><b>Masaüstü henüz bilmiyor:</b> seçim ${stamp(DATA.primaryChangedAt)} tarihinde burada yapıldı; bir sonraki "Kokpit'e gönder" dosyasıyla masaüstüne ulaşır.</p>` : ''}
-    <p class="note">Kayıtları hem burada hem bilgisayarda tutabilir, iki tarafta da düzenleyebilirsiniz. ${!trustChosen()
-      ? '<b>Henüz seçilmedi:</b> bir kayıt iki tarafta farklıysa masaüstü her birini size sorar.'
-      : phoneTrusted() ? 'Bir kayıt iki tarafta farklıysa <b>telefondaki</b> esas alınır: masaüstü aktarımda kendi kaydını telefondakiyle değiştirir, buraya alımda telefondaki kalır.'
-      : 'Bir kayıt iki tarafta farklıysa <b>bilgisayardaki</b> esas alınır: masaüstü kendi kaydını korur, buraya alımda bilgisayardaki gelir.'} Yalnızca bir tarafta olan kayıtlar her durumda korunur. Seçim masaüstünde de yapılabilir (Ayarlar › Güvenilir kaynak ve aktarım); en son yapılan seçim geçerlidir.</p>
-    <p class="note">Kayıtlar telefonda tutulur, internet gerekmez. Kayıtlar masaüstüne iki yolla gider: dosya olarak paylaşarak ya da metin olarak kopyalayıp yapıştırarak.</p>
-    <div class="list">
-      <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın; daha önce alınanlar tekrar eklenmez, eşleşmeyenlerde güvenilir kaynak esas alınır.</span><span></span></div>
-      <div class="item"><span class="t">1b</span><span class="d" style="white-space:normal"><b>Paylaşım çalışmazsa — Kayıtları kopyala:</b> kayıtlar panoya metin olarak kopyalanır. Kendinize WhatsApp/e-posta ile mesaj olarak gönderin; masaüstünde Dosyadan Aktar › <b>Panodan yapıştır</b>'a yapıştırın.</span><span></span></div>
-      <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Jira işleri, izinler ve tüm geçmiş kayıtlar gelir (aynı kayıtlar tekrar eklenmez); eşleşmeyenlerde güvenilir kaynak esas alınır. Telefon güvenilir seçiliyken hedefler değişmez.</span><span></span></div>
-    </div>
+    <p class="note">Kayıtlar telefonda tutulur, internet gerekmez. Aynı kayıt iki kez eklenmez; bir kayıt iki tarafta farklıysa hangisinin geçerli olacağı masaüstünde belirlenir.</p>
     <div class="grid2">
       <button class="btn primary" type="button" id="send-file" style="grid-column:auto">Kokpit'e gönder</button>
       <button class="btn" type="button" id="copy-records">Kayıtları kopyala</button>
@@ -1128,9 +1158,15 @@ function viewSync() {
       <div><span>Son alım</span><b class="num">${stamp(DATA.lastReceived)}</b></div>
       <div><span>Gönderilecek</span><b class="num">${pkg.sessions.length} giriş · ${pkg.breaks.length} mola · ${pkg.duties.length} görev · ${pkg.tasks.length} iş · ${pkg.leaves.length} izin</b></div>
     </div>
+    <details><summary class="label" style="cursor:pointer">Nasıl yapılır?</summary>
+      <div class="list">
+        <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın.</span><span></span></div>
+        <div class="item"><span class="t">1b</span><span class="d" style="white-space:normal"><b>Paylaşım çalışmazsa — Kayıtları kopyala:</b> kayıtlar panoya metin olarak kopyalanır. Kendinize mesaj olarak gönderin; masaüstünde Dosyadan Aktar › <b>Panodan yapıştır</b>'a yapıştırın.</span><span></span></div>
+        <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Jira işleri, izinler, hedefler ve geçmiş kayıtlar gelir.</span><span></span></div>
+      </div></details>
   </section>
-  ${viewTargetEditor()}
   <section class="panel">
+    <h2>Veri</h2>
     <details><summary class="label" style="cursor:pointer">Dosya içeriği</summary>
       <textarea class="code" id="export-preview" readonly>${esc(JSON.stringify(pkg, null, 1))}</textarea>
       <button class="btn" type="button" id="copy-export">Panoya kopyala</button></details>
@@ -1178,7 +1214,7 @@ function sheetDay(ds) {
         <span class="d">${esc(title(r))} <small style="color:var(--muted)">${r.b != null ? `– ${hm(r.b)} (${dur(r.b - r.a)})` : '– açık'}</small></span>
         <span class="rec-acts"><button type="button" class="mini" data-edit="${r.key}:${r.i}" aria-label="Düzenle">Düzenle</button><button type="button" class="mini bad" data-del="${r.key}:${r.i}" aria-label="Sil">Sil</button></span></div>`).join('')
       : '<p class="note">Bu güne ait kayıt yok.</p>'}
-      ${s.leaves.map(l => `<div class="item"><span class="t">${l.from || ''}</span><span class="d">${esc(l.kind)}</span><span class="num">${l.from ? `${l.from} – ${l.to}` : 'tam gün'}</span></div>`).join('')}</div>
+      ${s.leaves.map(l => `<div class="item"><span class="t">${l.from || ''}</span><span class="d">${esc(l.kind)}</span><span class="num">${l.from ? `${l.from} – ${l.to}` : `tam gün${workSpan(ds) ? ` · ${workSpan(ds)}` : ''}`}</span></div>`).join('')}</div>
     <button class="btn primary" type="button" id="rec-add">Kayıt ekle</button>
     <p class="note">Unutulan giriş, mola, görev veya hafta sonu ek mesaisi buradan elle eklenir. Masaüstüne bir sonraki gönderimde gider.</p>`,
     close => {
@@ -1248,38 +1284,74 @@ function backupReminder() {
   const days = Math.floor((new Date(TODAY + 'T12:00') - new Date(since.slice(0, 10) + 'T12:00')) / 864e5);
   if (!DATA.lastChange || (DATA.lastSent && DATA.lastChange <= DATA.lastSent) || days < 3) return '';
   return `<section class="panel" style="border-color:var(--warn)"><div class="row"><span><b>${DATA.lastSent ? `Kayıtlar ${days} gündür masaüstüne gönderilmedi.` : 'Kayıtlar henüz masaüstüne hiç gönderilmedi.'}</b><br><small style="color:var(--muted)">Telefon kaybolursa bu kayıtlar da kaybolur.</small></span>
-    <button class="btn" type="button" data-goto="esitle" style="min-height:40px">Gönder</button></div></section>`;
+    <button class="btn" type="button" data-goto="ayarlar" style="min-height:40px">Gönder</button></div></section>`;
 }
 
 function sheetLeave(cur = null) {
   const kinds = cur && !LEAVE_KINDS.includes(cur.kind) ? [cur.kind, ...LEAVE_KINDS] : LEAVE_KINDS;
-  const start = cur ? cur.start : addDays(TODAY, 1);
+  const start = cur ? cur.start : TODAY;
   openSheet(`<h3>${cur ? 'İzni düzenle' : 'İzin ekle'}</h3>
-    <form id="leave-form" class="picker">
-      <label class="field">Tür<select id="lv-kind">${kinds.map(k => `<option ${cur && cur.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
-      <div class="seg" role="group" aria-label="İzin süresi"><button type="button" id="lv-full" aria-pressed="true">Tam gün</button><button type="button" id="lv-hourly" aria-pressed="false">Saatlik</button></div>
-      <div class="grid2"><label class="field">Başlangıç<input type="date" id="lv-start" value="${start}"></label><label class="field" id="lv-end-wrap">Bitiş<input type="date" id="lv-end" value="${cur ? cur.end : start}"></label></div>
-      <div class="grid2" id="lv-hours" hidden><label class="field">Saat<input type="time" id="lv-from" value="${cur && cur.from || '08:00'}"></label><label class="field">Bitiş saati<input type="time" id="lv-to" value="${cur && cur.to || '10:00'}"></label></div>
+    <form id="leave-form" class="lv-form">
+      <div class="seg" role="group" aria-label="İzin süresi"><button type="button" id="lv-full">Tam gün</button><button type="button" id="lv-hourly">Saatlik</button></div>
+      <span class="label">Tür</span>
+      <div class="kind-chips" role="group" aria-label="İzin türü">${kinds.map(k => `<button type="button" data-kind="${esc(k)}" style="--tone:${leaveTone(k)}">${esc(k)}</button>`).join('')}</div>
+      <div class="grid2"><label class="field"><span id="lv-start-label">Başlangıç</span><input type="date" id="lv-start" value="${start}"></label><label class="field" id="lv-end-wrap">Bitiş<input type="date" id="lv-end" value="${cur ? cur.end : start}"></label></div>
+      <div class="grid2"><label class="field">Başlangıç saati<input type="time" id="lv-from"></label><label class="field">Bitiş saati<input type="time" id="lv-to"></label></div>
+      <p class="lv-sum" id="lv-sum"></p>
       <button class="btn primary" type="submit">${cur ? 'Güncelle' : 'Kaydet'}</button>
       ${cur ? '<button class="btn danger" type="button" id="lv-delete">İzni sil</button>' : ''}
     </form>`, close => {
-    let hourly = false;
-    const setMode = h => { hourly = h; document.getElementById('lv-full').setAttribute('aria-pressed', !h); document.getElementById('lv-hourly').setAttribute('aria-pressed', h);
-      document.getElementById('lv-hours').hidden = !h; document.getElementById('lv-end-wrap').hidden = h; };
-    document.getElementById('lv-full').onclick = () => setMode(false);
-    document.getElementById('lv-hourly').onclick = () => setMode(true);
-    if (cur && cur.from) setMode(true);
-    const del = document.getElementById('lv-delete');
+    const $ = id => document.getElementById(id);
+    let hourly = !!(cur && cur.from), kind = cur ? cur.kind : LEAVE_KINDS[0];
+    // Saatlik izinde elle girilen saatler; tam güne geçilip dönülünce korunur
+    let from = cur && cur.from || '', to = cur && cur.to || '';
+    const paint = () => {
+      $('lv-full').setAttribute('aria-pressed', !hourly); $('lv-hourly').setAttribute('aria-pressed', hourly);
+      document.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind));
+      $('lv-end-wrap').hidden = hourly; $('lv-start-label').textContent = hourly ? 'Tarih' : 'Başlangıç';
+      const s = $('lv-start').value, e = hourly ? s : $('lv-end').value;
+      const [a, b] = s ? times(s) : ['', ''];
+      const f = $('lv-from'), t = $('lv-to'), sum = $('lv-sum');
+      // Tam gün: saatler kapalıdır ve o günün Ayarlar'daki mesai saatlerini gösterir
+      f.disabled = t.disabled = !hourly;
+      if (hourly) {
+        if (!from) { from = a || '08:00'; to = hm(Math.min(toMin(from) + 120, 23 * 60 + 59)); }
+        f.value = from; t.value = to;
+      } else { f.value = a || ''; t.value = b || ''; }
+      sum.style.setProperty('--tone', leaveTone(kind));
+      let text = '', bad = false;
+      if (!s) { text = 'Tarih seçin'; bad = true; }
+      else if (hourly) {
+        if (!from || !to || to <= from) { text = 'Bitiş saati başlangıçtan sonra olmalı'; bad = true; }
+        else text = `${dayMon(s)} ${WD[weekday(s)]} · ${from}–${to} arası <b>${dur(toMin(to) - toMin(from))}</b> izin`;
+      } else if (!e || e < s) { text = 'Bitiş tarihi başlangıçtan önce olamaz'; bad = true; }
+      else {
+        const n = leaveDays({ start: s, end: e });
+        text = !n ? 'Seçilen gün çalışma günü değil; izin hesaba katılmaz'
+          : s === e ? `${dayMon(s)} ${WD[weekday(s)]} · ${a && b ? `mesai saatleri ${a}–${b} arası ` : ''}<b>tam gün</b> izinli sayılır`
+          : `${dayMon(s)} – ${dayMon(e)} · <b>${n} iş günü</b>, her gün kendi mesai saatleri arasında izinli sayılır`;
+      }
+      sum.innerHTML = text; sum.classList.toggle('bad', bad);
+    };
+    $('lv-full').onclick = () => { hourly = false; paint(); };
+    $('lv-hourly').onclick = () => { hourly = true; paint(); };
+    document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; if (kind === 'Saatlik İzin') hourly = true; paint(); });
+    $('lv-start').onchange = () => { if ($('lv-end').value < $('lv-start').value) $('lv-end').value = $('lv-start').value; paint(); };
+    $('lv-end').onchange = paint;
+    $('lv-from').onchange = () => { from = $('lv-from').value; paint(); };
+    $('lv-to').onchange = () => { to = $('lv-to').value; paint(); };
+    paint();
+    const del = $('lv-delete');
     if (del) del.onclick = () => {
       if (!confirm('Bu izin silinsin mi?')) return;
       DATA.leaves = DATA.leaves.filter(x => x !== cur); save(); close(); toast('İzin silindi'); render();
     };
-    document.getElementById('leave-form').onsubmit = e => {
+    $('leave-form').onsubmit = e => {
       e.preventDefault();
-      const start = document.getElementById('lv-start').value, end = hourly ? start : document.getElementById('lv-end').value;
+      const start = $('lv-start').value, end = hourly ? start : $('lv-end').value;
       if (!start || end < start) { toast('Bitiş tarihi başlangıçtan önce olamaz'); return; }
-      const lv = { id: cur ? cur.id : Date.now(), kind: document.getElementById('lv-kind').value, start, end, status: cur && cur.status || 'Onaylandı' };
-      if (hourly) { lv.from = document.getElementById('lv-from').value; lv.to = document.getElementById('lv-to').value; if (lv.to <= lv.from) { toast('Bitiş saati başlangıçtan sonra olmalı'); return; } }
+      const lv = { id: cur ? cur.id : Date.now(), kind, start, end, status: cur && cur.status || 'Onaylandı' };
+      if (hourly) { if (!from || !to || to <= from) { toast('Bitiş saati başlangıçtan sonra olmalı'); return; } lv.from = from; lv.to = to; }
       if (cur) DATA.leaves[DATA.leaves.indexOf(cur)] = lv; else DATA.leaves.push(lv);
       save(); close(); toast(cur ? 'İzin güncellendi' : 'İzin kaydedildi'); render();
     };
@@ -1296,7 +1368,7 @@ function render() {
   document.getElementById('today-label').textContent = `${t.getDate()} ${MONTHS[t.getMonth()]} ${WD[weekday(TODAY)]}`;
   renderTabs();
   const view = document.getElementById('view');
-  view.innerHTML = { bugun: viewToday, takvim: viewCalendar, izin: viewLeave, rapor: viewReport, esitle: viewSync }[tab]();
+  view.innerHTML = { bugun: viewToday, takvim: viewCalendar, izin: viewLeave, rapor: viewReport, ayarlar: viewSettings }[tab]();
   view.style.display = 'flex'; view.style.flexDirection = 'column'; view.style.gap = '14px';
   view.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b.dataset.act));
   view.querySelectorAll('[data-stale-close]').forEach(b => b.onclick = () => {
@@ -1322,7 +1394,7 @@ function render() {
   if (copyRec) copyRec.onclick = () => {
     const done = () => { DATA.lastSent = `${TODAY}T${hm(Math.floor(nowMin()))}`; persist(); toast('Kayıtlar kopyalandı: kendinize mesaj olarak gönderin, masaüstünde Panodan yapıştır'); render(); };
     const fail = () => toast('Kopyalanamadı; Dosya içeriği bölümünden metni seçip kopyalayın');
-    askTrustThen(() => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(JSON.stringify(phonePackage())).then(done, fail); else fail(); });
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(JSON.stringify(phonePackage())).then(done, fail); else fail();
   };
   const copy = document.getElementById('copy-export');
   if (copy) copy.onclick = () => {
@@ -1339,8 +1411,10 @@ function render() {
   const fresh = document.getElementById('start-fresh');
   if (fresh) fresh.onclick = startFresh;
   const send = document.getElementById('send-file');
-  if (send) send.onclick = () => askTrustThen(sendToDesktop);
-  document.querySelectorAll('[data-primary]').forEach(b => b.onclick = () => setPrimary(b.dataset.primary));
+  if (send) send.onclick = sendToDesktop;
+  const setTheme = document.getElementById('set-theme'), setRem = document.getElementById('set-rem');
+  if (setTheme) setTheme.onclick = sheetTheme;
+  if (setRem) setRem.onclick = sheetReminders;
   const tgSave = document.getElementById('tg-save');
   if (tgSave) tgSave.onclick = saveTargets;
   const recv = document.getElementById('recv-file');
