@@ -175,7 +175,7 @@ textarea.code { font-family: var(--font-num); font-size: 11px; min-height: 140px
 .picker { display: flex; flex-direction: column; gap: 6px; }
 .picker button { text-align: left; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 .picker button b { font-family: var(--font-num); margin-right: 6px; }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(86px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 30; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); text-align: center; border-radius: 16px !important; bottom: calc(86px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; z-index: 30; }
 h2 { margin: 0; font-size: 18px; text-wrap: balance; }
 
 /* ---------- Görsel cila: zemin ışığı, kart derinliği, gradyan eylem, buzlu sekme çubuğu ---------- */
@@ -243,7 +243,7 @@ tr[data-day] { cursor: pointer; }
       <div class="brand"><b>Kokpit Cep</b><span id="today-label"></span></div>
     </div>
     <div class="top-actions">
-      <span class="sample" id="sample-badge" title="Masaüstünden veri alınana kadar kayıtlar örnek veridir">örnek veri</span>
+      <span class="sample" id="sample-badge" title="Gösterilen kayıtlar örnek veridir; Bugün ekranından kendi kayıtlarınıza başlayın">örnek veri</span>
       <button type="button" class="icon-btn" id="rem-btn" aria-label="Hatırlatmalar" title="Hatırlatmalar"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></button>
       <button type="button" class="icon-btn" id="theme-btn" aria-label="Tema seç" title="Tema"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.6-.3-1-.6-1.4-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A3.8 3.8 0 0 0 21 10.5C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg></button>
     </div>
@@ -278,7 +278,7 @@ const LEAVE_KINDS = ['Yıllık İzin', 'Saatlik İzin', 'Akademik İzin', 'Mazer
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const toMin = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
-const hm = m => `${pad(Math.floor(m / 60))}:${pad(Math.round(m) % 60)}`;
+const hm = m => { m = Math.round(m); return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };   // önce tam dakika: 59,6 → 01:00
 const dur = m => { m = Math.round(Math.abs(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} sa ${r} dk` : `${h} sa`) : `${r} dk`; };
 const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
 const weekday = ds => (new Date(ds + 'T12:00').getDay() + 6) % 7;
@@ -328,7 +328,7 @@ function seed() {
   leaves.push({ id: 3, kind: 'Yıllık İzin', start: addDays(TODAY, 6), end: addDays(TODAY, 7) });
   // Bugün: 08:12 giriş, bir mola, açık iş
   days[TODAY] = { sessions: [[8 * 60 + 12, null]], breaks: [[10 * 60 + 15, 10 * 60 + 30, 'Mola']], duties: [], tasks: [[8 * 60 + 20, null, 'HVA-106']] };
-  return { days, leaves };
+  return { days, leaves, sample: true };
 }
 let DATA;
 try { DATA = JSON.parse(localStorage.getItem('kokpit-cep-proto') || 'null'); } catch (e) { DATA = null; }
@@ -338,8 +338,15 @@ const persist = () => { try { localStorage.setItem('kokpit-cep-proto', JSON.stri
 const save = () => { rollDay(); DATA.lastChange = `${TODAY}T${hm(Math.floor(nowMin()))}`; try { localStorage.setItem('kokpit-cep-proto', JSON.stringify(DATA)); } catch (e) {} };
 // Eski kayıtlarda görev dizisi yok: her gün aynı yapıya getirilir
 const EMPTY_DAY = () => ({ sessions: [], breaks: [], duties: [], tasks: [] });
-Object.values(DATA.days).forEach(d => { d.duties = d.duties || []; });
-(DATA.leaves || []).forEach((l, i) => { if (l.id == null) l.id = Date.now() + i; });
+Object.values(DATA.days).forEach(d => ['sessions', 'breaks', 'duties', 'tasks'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; }));
+DATA.leaves = Array.isArray(DATA.leaves) ? DATA.leaves : [];
+DATA.leaves.forEach((l, i) => { if (l.id == null) l.id = Date.now() + i; });
+// Örnek veri: seed() işaretler; eski kayıtlarda işaret yoktur (o zaman masaüstünden veri alınana kadar örnek sayılır)
+const isSample = () => DATA.sample === true || (DATA.sample == null && !DATA.lastReceived);
+function startFresh() {
+  if (!confirm('Örnek kayıtlar silinip kendi kayıtlarınıza boş bir sayfayla başlansın mı?')) return;
+  DATA = { days: {}, leaves: [], sample: false, reminders: DATA.reminders }; save(); toast('Örnek veri silindi; kayıtlarınız buradan başlıyor'); render();
+}
 const issues = () => DATA.issues && DATA.issues.length ? DATA.issues : ISSUES;
 
 /* ---------- Hedef dönemi: masaüstünden gelen dönemlerden o güne uyan (Kokpit target_for ile aynı seçim) ---------- */
@@ -413,13 +420,17 @@ const openOf = arr => arr.find(x => x[1] == null);
 function act(kind, arg) {
   rollDay();
   const d = today(), n = Math.round(nowMin());
+  const ses = openOf(d.sessions), brk = openOf(d.breaks), duty = openOf(d.duties);
+  // Ekran eskiyse (gün değişti, aynı düğmeye iki kez dokunuldu) geçersiz eylem sessizce yeniden çizilir
+  if ((kind === 'in' && ses) || (kind === 'out' && !ses) || (kind === 'unduty' && !duty) || (kind === 'unbreak' && !brk)
+      || (kind === 'break' && (brk || !ses)) || (kind === 'duty' && duty)) { render(); return; }
   if (kind === 'in') d.sessions.push([n, null]);
-  if (kind === 'out') { closeTask(n); const b = openOf(d.breaks); if (b) b[1] = n; const g = openOf(d.duties); if (g) g[1] = n; openOf(d.sessions)[1] = n; }
-  if (kind === 'duty') { if (!openOf(d.sessions)) d.sessions.push([n, null]); const b = openOf(d.breaks); if (b) b[1] = n; d.duties.push([n, null, arg || '']); }
-  if (kind === 'unduty') openOf(d.duties)[1] = n;
+  if (kind === 'out') { closeTask(n); if (brk) brk[1] = n; if (duty) duty[1] = n; ses[1] = n; }
+  if (kind === 'duty') { if (!ses) d.sessions.push([n, null]); if (brk) brk[1] = n; d.duties.push([n, null, arg || '']); }
+  if (kind === 'unduty') duty[1] = n;
   if (kind === 'break') d.breaks.push([n, null, arg || 'Mola']);
-  if (kind === 'unbreak') openOf(d.breaks)[1] = n;
-  if (kind === 'task') { closeTask(n); if (!openOf(d.sessions)) d.sessions.push([n, null]); d.tasks.push([n, null, arg]); }
+  if (kind === 'unbreak') brk[1] = n;
+  if (kind === 'task') { closeTask(n); if (!ses) d.sessions.push([n, null]); d.tasks.push([n, null, arg]); }
   if (kind === 'untask') closeTask(n);
   save(); toast({ in: 'Giriş yapıldı', out: 'Çıkış yapıldı', break: `${arg || 'Mola'} başladı`, unbreak: 'Mola bitti', task: `İş başladı: ${arg}`, untask: 'İş durduruldu',
     duty: `Göreve çıkıldı${arg ? `: ${arg}` : ''}`, unduty: 'Görevden dönüldü' }[kind]);
@@ -427,8 +438,9 @@ function act(kind, arg) {
 }
 function closeTask(n) { const t = openOf(today().tasks); if (t) t[1] = n; }
 function toast(text) {
+  document.querySelectorAll('.toast').forEach(x => x.remove());
   const el = document.createElement('div'); el.className = 'toast'; el.textContent = text; el.setAttribute('role', 'status');
-  document.body.appendChild(el); setTimeout(() => el.remove(), 2200);
+  document.body.appendChild(el); setTimeout(() => el.remove(), Math.min(9000, Math.max(2200, String(text).length * 60)));
 }
 
 /* ---------- Tema: seçim cihazda saklanır; "Otomatik" telefonun açık/koyu ayarını izler ---------- */
@@ -552,7 +564,9 @@ function viewToday() {
     ...d.duties.flatMap(([a, b, k]) => [[a, `Göreve çıkış${k ? ` · ${k}` : ''}`, 'var(--accent-2)'], ...(b != null ? [[b, `Görevden dönüş (${dur(b - a)})`, 'var(--accent-2)']] : [])]),
     ...d.tasks.map(([a, b, k]) => [a, `${k} ${b != null ? `(${dur(b - a)})` : '— çalışıyor'}`, 'var(--blue)'])
   ].sort((x, y) => y[0] - x[0]);
-  return viewStale() + viewReminders() + `
+  const sample = DATA.sample === true ? `<section class="panel" style="border-color:var(--warn)"><div class="row"><span><b>Örnek veri gösteriliyor</b><br><small style="color:var(--muted)">Buradaki kayıtlar gerçek değil. Kendi kayıtlarınıza başlamak için silin ya da Eşitle › Masaüstünden al ile kayıtlarınızı getirin.</small></span>
+    <button class="btn" type="button" id="start-fresh" style="min-height:40px">Kendi kayıtlarıma başla</button></div></section>` : '';
+  return sample + viewStale() + viewReminders() + `
   <section class="panel hero" aria-label="Bugünkü çalışma">
     <div class="row">${chip(state[0], state[1])} ${chip(STATUS[s.status][0], STATUS[s.status][1])}</div>
     <div class="gauge">
@@ -581,7 +595,7 @@ function viewToday() {
             : `<button class="btn" data-sheet="break" type="button" ${ses ? '' : 'disabled'}>Mola</button>`}
       ${duty ? `<button class="btn" data-act="unduty" type="button">Görevden dön <small>${hm(duty[0])}</small></button>`
              : `<button class="btn" data-sheet="duty" type="button">Göreve çık</button>`}
-      ${task ? `<button class="btn" data-act="untask" type="button">İşi bitir <small>${task[2]}</small></button>`
+      ${task ? `<button class="btn" data-act="untask" type="button">İşi bitir <small>${esc(task[2])}</small></button>`
              : `<button class="btn" data-sheet="task" type="button">İş başlat</button>`}
       <button class="btn" data-day="${TODAY}" type="button">Kayıtları düzenle</button>
     </div>
@@ -680,7 +694,7 @@ function viewReport() {
         <td class="n" style="color:${r.diff >= 0 ? 'var(--ok)' : r.partial ? 'var(--muted)' : 'var(--bad)'}">${r.diff >= 0 ? '+' : '−'}${hm(Math.abs(r.diff))}</td>
         <td class="n">${hm(r.ot)}</td><td class="n">${r.late} / ${r.early}</td></tr>`).join('')}</tbody>
     </table></div>
-    <p class="note">Haftalık hedef ${dur(periodFor(TODAY).weeklyTarget * 60)}${DATA.periods ? ' (masaüstünden gelen hedef dönemi)' : ' (varsayılan; masaüstünden hedef alınmadı)'}. Ek mesai, haftalık hedefin üstündeki süredir.</p>
+    <p class="note">Haftalık hedef ${dur(periodFor(TODAY).weeklyTarget * 60)}${DATA.periods ? ' (hedef dönemi: Eşitle › Hedefler)' : ' (varsayılan hedef)'}. Ek mesai, haftalık hedefin üstündeki süredir.</p>
   </section>`;
 }
 
@@ -896,7 +910,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Eşitle ekranında görünür
-const APP_BUILD = '2.0.1.17 / 20261109-0159';
+const APP_BUILD = '2.1.1.29 / 20261210-0901';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
@@ -909,30 +923,46 @@ function phonePackage() {
       summary: (issues().find(i => i[0] === k) || [])[1] || '' }));
   });
   out.leaves = DATA.leaves.map(l => ({ kind: l.kind, start_date: l.start, end_date: l.end, start_time: l.from || null, end_time: l.to || null, status: l.status || 'Onaylandı' }));
-  out.primary = isPhonePrimary() ? 'phone' : 'desktop';
+  // Güvenilir kaynak (alan adı eski sürümlerle uyum için "primary"); seçim zamanı boşsa hiç seçilmemiştir
+  out.primary = DATA.primary === 'phone' ? 'phone' : 'desktop';
   out.primary_changed_at = DATA.primaryChangedAt || '';
-  // Hedefler telefondayken (ya da telefon ana kaynağı bilgisayara yeni geri verdiyse) masaüstüne gider
-  if ((isPhonePrimary() || DATA.primaryChangedBy === 'phone') && DATA.periods && DATA.periods.length) out.periods = DATA.periods;
+  // Hedefler her zaman gider; masaüstü yalnızca telefon güvenilir seçiliyken kendi hedeflerinin yerine yazar
+  if (DATA.periods && DATA.periods.length) out.periods = DATA.periods;
   return out;
 }
-const isPhonePrimary = () => DATA.primary === 'phone';
+// Güvenilir kaynak (kullanıcı, 2026-12-10): kayıtlar hem telefonda hem bilgisayarda tutulur ve iki tarafta da
+// düzenlenir. "Kayıt konumu / ana kaynak" kaldırıldı; yerine hangisindeki kaydın daha güvenilir olduğu sorulur.
+// Bu bilgi yalnızca EŞLEŞMEYEN kayıtlarda tercih için kullanılır (masaüstünde aktarımda, burada Masaüstünden al'da).
+// Saklama alanları eski adlarıyla kaldı: DATA.primary ('phone' | 'desktop'), DATA.primaryChangedAt (boş: seçilmedi).
+const trustChosen = () => !!DATA.primaryChangedAt;
+const phoneTrusted = () => trustChosen() && DATA.primary === 'phone';
+const trustLabel = () => !trustChosen() ? 'seçilmedi' : phoneTrusted() ? 'Telefon' : 'Bilgisayar';
 const nowStamp = () => { const d = new Date(); return `${TODAY}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-// Ana kaynak Cep'te de seçilebilir; seçim zamanı dosyayla gider, masaüstü ile hangisi daha yeniyse o geçerli olur
+// Seçim zamanı dosyayla gider; masaüstü ile hangisi daha yeniyse o geçerli olur
 function setPrimary(value) {
-  if ((value === 'phone') === isPhonePrimary()) return;
-  const msg = value === 'phone'
-    ? 'Ana kaynak Telefon olsun mu?\n\nKayıt, izin ve hedefler burada tutulur ve düzenlenir. Masaüstüne bildirmek için "Kokpit\'e gönder" dosyasını masaüstünde Dosyadan Aktar ile açın: masaüstü telefondaki kayıtları birleştirir (hiçbir şey silinmez) ve telefon moduna geçer; o andan sonra düzenleme yalnızca burada yapılır.'
-      + (DATA.lastReceived ? '' : '\n\nNot: Masaüstünden henüz hiç dosya alınmamış. Önce masaüstündeki geçmişi almak için "Masaüstünden al" kullanmanız önerilir.')
-    : 'Ana kaynak Bilgisayar olsun mu?\n\n"Kokpit\'e gönder" dosyası masaüstünde açılınca telefondaki son kayıt, izin ve hedefler masaüstüne yazılır ve düzenleme masaüstüne geçer. Telefonda kayıt tutmaya devam edebilirsiniz; sonraki dosyalar birleştirilerek aktarılır.';
-  if (!confirm(msg)) return;
+  if (trustChosen() && DATA.primary === value) return;
   DATA.primary = value;
   DATA.primaryChangedAt = nowStamp();
   DATA.primaryChangedBy = 'phone';
   save();
-  toast(`Ana kaynak: ${value === 'phone' ? 'Telefon' : 'Bilgisayar'} • Masaüstüne bildirmek için "Kokpit'e gönder"`);
+  toast(`Güvenilir kaynak: ${value === 'phone' ? 'Telefon' : 'Bilgisayar'} • Masaüstü bir sonraki "Kokpit'e gönder" dosyasıyla öğrenir`);
   render();
 }
-// Telefon ana kaynakken hedef düzenleme: bugünü kapsayan dönem güncellenir (yoksa varsayılandan oluşturulur)
+// Gönderimden önce seçim yoksa sorulur; düğmeye dokunuş paylaşım menüsünü açmak için yeterlidir (bekleme yok)
+function askTrustThen(next) {
+  if (trustChosen()) { next(); return; }
+  openSheet(`<h3>Hangisindeki kayıtlar daha güvenilir?</h3>
+    <p class="note">Kayıtları hem telefonda hem bilgisayarda tutabilirsiniz. Bir kayıt iki tarafta farklıysa masaüstü, burada seçtiğiniz taraftakini esas alır. İstediğiniz zaman Eşitle ekranından değiştirebilirsiniz.</p>
+    <div class="picker">
+      <button type="button" data-trust="phone"><b>📱</b>Telefondaki daha güncel ve doğru</button>
+      <button type="button" data-trust="desktop"><b>💻</b>Bilgisayardaki daha güncel ve doğru</button>
+    </div>`,
+    close => document.querySelectorAll('[data-trust]').forEach(b => b.onclick = () => {
+      DATA.primary = b.dataset.trust; DATA.primaryChangedAt = nowStamp(); DATA.primaryChangedBy = 'phone'; save();
+      close(); next();
+    }));
+}
+// Hedef düzenleme: bugünü kapsayan dönem güncellenir (yoksa varsayılandan oluşturulur)
 function editablePeriod() {
   DATA.periods = DATA.periods || [];
   let p = DATA.periods.filter(x => (x.valid_from || '0000') <= TODAY && (!x.valid_to || TODAY <= x.valid_to))
@@ -950,7 +980,7 @@ function viewTargetEditor() {
   const P = periodFor(TODAY), sat = dayHourOf(P.dayHours[5]), st = P.dayTimes[5] || [];
   return `
   <section class="panel">
-    <span class="label">Hedefler (telefonda düzenlenir${P.name ? ` · ${esc(P.name)}` : ''})</span>
+    <span class="label">Hedefler${P.name ? ` · ${esc(P.name)}` : ''}</span>
     <div class="grid2 tg-grid">
       <label class="field">Günlük hedef (saat)<input type="number" min="0" max="24" step="0.25" id="tg-daily" value="${P.dailyMin}"></label>
       <label class="field">Haftalık hedef (saat)<input type="number" min="0" max="100" step="0.25" id="tg-weekly" value="${P.weeklyTarget}"></label>
@@ -964,6 +994,9 @@ function viewTargetEditor() {
     <span class="label">Çalışma günleri</span>
     <div class="tg-days">${WD.map((d, i) => `<label><input type="checkbox" data-wd="${i}" ${P.workdays[i] === '1' ? 'checked' : ''}>${d}</label>`).join('')}</div>
     <button class="btn primary" type="button" id="tg-save">Hedefleri kaydet</button>
+    <p class="note">${phoneTrusted() ? 'Telefon güvenilir seçili: bu hedefler "Kokpit\'e gönder" dosyasıyla masaüstündekilerin yerine geçer.'
+      : trustChosen() ? 'Bilgisayar güvenilir seçili: "Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'
+      : 'Güvenilir kaynak seçilmedi: "Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'}</p>
   </section>`;
 }
 function saveTargets() {
@@ -978,7 +1011,7 @@ function saveTargets() {
     if (v('tg-sat') === '') delete p.day_hours[5]; else p.day_hours[5] = num('tg-sat', 0, 24);
     if (v('tg-sat-out')) p.day_times[5] = [(p.day_times[5] || [])[0] || p.entry_by, v('tg-sat-out')]; else delete p.day_times[5];
   } catch (e) { toast(e.message); return; }
-  save(); toast('Hedefler kaydedildi; masaüstüne "Kokpit\'e gönder" ile gider'); render();
+  save(); toast(phoneTrusted() ? 'Hedefler kaydedildi; masaüstüne "Kokpit\'e gönder" ile gider' : 'Hedefler kaydedildi'); render();
 }
 function sendToDesktop() {
   let p;
@@ -988,51 +1021,63 @@ function sendToDesktop() {
     DATA.lastSent = `${TODAY}T${hm(Math.floor(nowMin()))}`; persist(); toast('Dosya gönderildi: masaüstünde Zaman Takip › Dosyadan Aktar ile açın'); render();
   }, fileError);
 }
-// Masaüstü dosyası: hedefler ve işler değişir; kayıtlar telefondakilerle birleşir (5 dk içinde başlayan aynı kayıt sayılır)
+// Masaüstü dosyası: işler güncellenir; kayıtlar telefondakilerle birleşir (5 dk içinde başlayan aynı kayıt sayılır).
+// Yalnızca bir tarafta olan kayıt her zaman eklenir. EŞLEŞMEYEN (kesişen ama farklı) kayıtta güvenilir kaynak esas
+// alınır: telefon → buradaki kalır; bilgisayar → masaüstündeki buradakinin yerine geçer; seçim yoksa ikisi de tutulur.
+// Bugünün kayıtları telefonda sürdüğü için masaüstündekiyle değiştirilmez.
 function mergeDesktop(pkg) {
   if (!pkg || pkg.format !== FORMAT || pkg.direction !== 'masaustu') throw new Error('Bu dosya masaüstü Kokpit\'in "Telefona Gönder" dosyası değil');
   if ((pkg.version || 0) > 1) throw new Error('Dosya daha yeni bir Kokpit sürümünden; Kokpit Cep\'i güncelleyin');
-  const n = { added: 0, closed: 0, leaves: 0, mode: '' };
-  const wasPhone = isPhonePrimary();
-  // En son yapılan ana kaynak seçimi geçerli: Cep'teki seçim masaüstünün dosyasındakinden yeniyse korunur
+  const n = { added: 0, closed: 0, leaves: 0, replaced: 0, kept: 0, mode: '' };
+  // Örnek veriyle gerçek kayıtlar karışmasın: ilk alımda örnek kayıtlar silinir
+  if (DATA.sample === true) { DATA.days = {}; DATA.leaves = []; }
+  DATA.sample = false;
+  // En son yapılan güvenilir kaynak seçimi geçerli: masaüstündeki seçim buradakinden yeniyse benimsenir
   const pkgStamp = pkg.primary_changed_at || '', ownStamp = DATA.primaryChangedAt || '';
-  const keepOwn = DATA.primaryChangedBy === 'phone' && ownStamp && ownStamp > pkgStamp;
-  const toPhone = keepOwn ? wasPhone : pkg.primary === 'phone';
-  if (!keepOwn) { DATA.primaryChangedAt = pkgStamp || ownStamp; DATA.primaryChangedBy = 'desktop'; }
-  if (wasPhone !== toPhone) n.mode = toPhone ? 'phone' : 'desktop';
-  DATA.primary = toPhone ? 'phone' : 'desktop';
+  if (pkgStamp && pkgStamp > ownStamp) {
+    const value = pkg.primary === 'phone' ? 'phone' : 'desktop';
+    if (!ownStamp || DATA.primary !== value) n.mode = value;
+    DATA.primary = value; DATA.primaryChangedAt = pkgStamp; DATA.primaryChangedBy = 'desktop';
+  }
+  const prefer = !trustChosen() ? null : phoneTrusted() ? 'phone' : 'desktop';
   if (Array.isArray(pkg.issues) && pkg.issues.length) DATA.issues = pkg.issues;
-  // Ana kaynak telefon: kayıt, izin ve hedefler burada; masaüstünden Jira işleri alınır ve yalnızca
-  // telefonda hiç kaydı olmayan geçmiş günler doldurulur (telefondaki günlere dokunulmaz).
-  // (Moda ilk geçişte masaüstündeki veriler bir kez birleştirilir.)
-  const phoneOwns = wasPhone && toPhone;
-  const hasRecords = ds => { const d = DATA.days[ds]; return !!d && ['sessions', 'breaks', 'duties', 'tasks'].some(k => (d[k] || []).length); };
-  const ownDays = phoneOwns ? new Set(Object.keys(DATA.days).filter(hasRecords)) : null;
-  if (phoneOwns) n.issuesOnly = true;
-  if (!phoneOwns && Array.isArray(pkg.periods) && pkg.periods.length) DATA.periods = pkg.periods;
-  const t = v => v ? toMin(v) : null;
+  if (Array.isArray(pkg.periods) && pkg.periods.length && (prefer !== 'phone' || !(DATA.periods || []).length)) DATA.periods = pkg.periods;
+  const t = v => v ? toMin(v) : null, end = v => v == null ? 1440 : v;
   const put = (key, recs, row) => (recs || []).forEach(r => {
     if (!r.day || !r.start) return;
-    if (ownDays && (ownDays.has(r.day) || r.day >= TODAY)) return;
+    const [a, b, k] = row(r);
+    const list = (DATA.days[r.day] || {})[key] || [];
+    const live = r.day >= TODAY;
+    const sameKey = x => key !== 'tasks' || x[2] === k;
+    const same = list.find(x => Math.abs(x[0] - a) <= 5 && sameKey(x));
+    if (same) {
+      if (same[1] == null && b != null && !live) { same[1] = b; n.closed++; }
+      else if (prefer === 'desktop' && !live && b != null && same[1] != null && Math.abs(same[1] - b) > 5) { same[1] = b; n.replaced++; }
+      else if (prefer === 'phone' && b != null && same[1] != null && Math.abs(same[1] - b) > 5) n.kept++;
+      return;
+    }
+    const clash = list.filter(x => sameKey(x) && a < end(x[1]) && x[0] < end(b));
+    if (clash.length && (prefer === 'phone' || (prefer === 'desktop' && live))) { n.kept++; return; }
     const d = DATA.days[r.day] || (DATA.days[r.day] = EMPTY_DAY());
     d[key] = d[key] || [];
-    const [a, b, k] = row(r);
-    const same = d[key].find(x => Math.abs(x[0] - a) <= 5 && (key !== 'tasks' || x[2] === k));
-    if (!same) { d[key].push(key === 'sessions' ? [a, b] : [a, b, k]); d[key].sort((x, y) => x[0] - y[0]); n.added++; }
-    else if (same[1] == null && b != null && r.day !== TODAY) { same[1] = b; n.closed++; }
+    if (clash.length && prefer === 'desktop') { d[key] = d[key].filter(x => !clash.includes(x)); n.replaced++; } else n.added++;
+    d[key].push(key === 'sessions' ? [a, b] : [a, b, k]);
+    d[key].sort((x, y) => x[0] - y[0]);
   });
   put('sessions', pkg.sessions, r => [t(r.start), t(r.end)]);
   put('breaks', pkg.breaks, r => [t(r.start), t(r.end), r.kind || 'Mola']);
   put('duties', pkg.duties, r => [t(r.start), t(r.end), r.label || '']);
   put('tasks', pkg.tasks, r => [t(r.start), t(r.end), r.issue_key]);
-  if (phoneOwns) { DATA.lastReceived = pkg.exported_at || new Date().toISOString(); save(); return n; }
   (pkg.leaves || []).forEach(l => {
-    if (l.status === 'Reddedildi') return;
+    if (l.status === 'Reddedildi' || !l.start_date) return;
     const lv = { kind: l.kind, start: l.start_date, end: l.end_date || l.start_date, status: l.status || 'Onaylandı' };
     if (l.start_time) { lv.from = l.start_time; lv.to = l.end_time; }
-    if (!DATA.leaves.some(x => x.start === lv.start && x.end === lv.end && (x.from || '') === (lv.from || ''))) {
-      DATA.leaves.push({ id: Date.now() + n.leaves, ...lv }); n.leaves++;
-    }
+    if (DATA.leaves.some(x => x.start === lv.start && x.end === lv.end && (x.from || '') === (lv.from || ''))) return;
+    const clash = DATA.leaves.filter(x => x.start <= lv.end && lv.start <= x.end
+      && (!x.from || !lv.from || (x.start === lv.start && x.from < lv.to && lv.from < x.to)));
+    if (clash.length && prefer === 'phone') { n.kept++; return; }
+    if (clash.length && prefer === 'desktop') { DATA.leaves = DATA.leaves.filter(x => !clash.includes(x)); n.replaced++; } else n.leaves++;
+    DATA.leaves.push({ id: Date.now() + n.leaves + n.replaced, ...lv });
   });
   DATA.lastReceived = pkg.exported_at || new Date().toISOString();
   save();
@@ -1043,33 +1088,35 @@ function receiveFromDesktop(file) {
   reader.onload = () => {
     try {
       const n = mergeDesktop(JSON.parse(reader.result));
-      const mode = n.mode === 'phone' ? ' • Ana kaynak artık telefon' : n.mode === 'desktop' ? ' • Ana kaynak artık bilgisayar' : '';
-      toast(n.issuesOnly ? `Masaüstünden Jira işleri alındı (${(DATA.issues || []).length})${n.added ? `; telefonda olmayan geçmiş günlerden ${n.added} kayıt eklendi` : '; kayıtlar telefonda'}` + mode
-        : `Masaüstünden alındı: ${n.added} kayıt, ${n.leaves} izin eklendi${n.closed ? `, ${n.closed} açık kayıt kapandı` : ''}${mode}`); render();
-    } catch (e) { toast(e.message || 'Dosya okunamadı'); }
+      const mode = n.mode ? ` • Güvenilir kaynak artık ${n.mode === 'phone' ? 'telefon' : 'bilgisayar'}` : '';
+      toast(`Masaüstünden alındı: ${n.added} kayıt, ${n.leaves} izin eklendi${n.closed ? `, ${n.closed} açık kayıt kapandı` : ''}`
+        + (n.replaced ? `; eşleşmeyen ${n.replaced} kayıtta bilgisayardaki alındı` : '') + (n.kept ? `; eşleşmeyen ${n.kept} kayıtta telefondaki korundu` : '') + mode); render();
+    } catch (e) { toast(e instanceof SyntaxError ? 'Dosya okunamadı: bu bir Kokpit dosyası değil' : e.message || 'Dosya okunamadı'); }
   };
+  reader.onerror = () => toast('Dosya okunamadı');
   reader.readAsText(file);
 }
 const stamp = v => v ? `${v.slice(8, 10)}.${v.slice(5, 7)} ${v.slice(11, 16)}` : 'henüz yok';
 function viewSync() {
-  const pkg = phonePackage(), P = periodFor(TODAY), [eb, ea] = times(TODAY), sat = dayHourOf(P.dayHours[5]);
+  const pkg = phonePackage();
   return viewInstall() + `
   <section class="panel">
     <h2>Masaüstü Kokpit ile eşitleme</h2>
-    <span class="label">Zaman verisinin ana kaynağı</span>
-    <div class="seg" role="group" aria-label="Ana kaynak">
-      <button type="button" data-primary="phone" aria-pressed="${isPhonePrimary()}">Telefon (Cep)</button>
-      <button type="button" data-primary="desktop" aria-pressed="${!isPhonePrimary()}">Bilgisayar</button>
+    <span class="label">Hangisindeki kayıtlar daha güvenilir?</span>
+    <div class="seg" role="group" aria-label="Güvenilir kaynak">
+      <button type="button" data-primary="phone" aria-pressed="${phoneTrusted()}">Telefon (Cep)</button>
+      <button type="button" data-primary="desktop" aria-pressed="${trustChosen() && !phoneTrusted()}">Bilgisayar</button>
     </div>
-    ${DATA.primaryChangedBy === 'phone' && (!DATA.lastSent || DATA.lastSent < (DATA.primaryChangedAt || '').slice(0, 16)) ? `<p class="note"><b>Masaüstüne henüz gönderilmedi:</b> seçim ${stamp(DATA.primaryChangedAt)} tarihinde burada yapıldı. "Kokpit'e gönder" dosyasını masaüstünde Dosyadan Aktar ile açın; masaüstü bu seçime geçer.</p>` : ''}
-    <p class="note">${isPhonePrimary()
-      ? 'Kayıt, izin ve hedefler burada tutulur ve düzenlenir. <b>Kokpit\'e gönder</b> dosyası masaüstündeki verilerin yerine geçer; masaüstünden Jira işleri ve telefonda hiç olmayan geçmiş günler alınır.'
-      : 'Kayıtlar masaüstünde düzenlenir; telefondaki kayıtlar gönderilince birleştirilir.'} Ana kaynak burada ya da masaüstünde (Ayarlar › Çalışma Hedefleri) seçilebilir; dosya alışverişinde en son yapılan seçim geçerli olur.</p>
+    ${DATA.primaryChangedBy === 'phone' && trustChosen() && (!DATA.lastSent || DATA.lastSent < DATA.primaryChangedAt.slice(0, 16)) ? `<p class="note"><b>Masaüstü henüz bilmiyor:</b> seçim ${stamp(DATA.primaryChangedAt)} tarihinde burada yapıldı; bir sonraki "Kokpit'e gönder" dosyasıyla masaüstüne ulaşır.</p>` : ''}
+    <p class="note">Kayıtları hem burada hem bilgisayarda tutabilir, iki tarafta da düzenleyebilirsiniz. ${!trustChosen()
+      ? '<b>Henüz seçilmedi:</b> bir kayıt iki tarafta farklıysa masaüstü her birini size sorar.'
+      : phoneTrusted() ? 'Bir kayıt iki tarafta farklıysa <b>telefondaki</b> esas alınır: masaüstü aktarımda kendi kaydını telefondakiyle değiştirir, buraya alımda telefondaki kalır.'
+      : 'Bir kayıt iki tarafta farklıysa <b>bilgisayardaki</b> esas alınır: masaüstü kendi kaydını korur, buraya alımda bilgisayardaki gelir.'} Yalnızca bir tarafta olan kayıtlar her durumda korunur. Seçim masaüstünde de yapılabilir (Ayarlar › Güvenilir kaynak ve aktarım); en son yapılan seçim geçerlidir.</p>
     <p class="note">Kayıtlar telefonda tutulur, internet gerekmez. Kayıtlar masaüstüne iki yolla gider: dosya olarak paylaşarak ya da metin olarak kopyalayıp yapıştırarak.</p>
     <div class="list">
-      <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın; daha önce alınanlar tekrar eklenmez, farklı olanlar orada sorulur.</span><span></span></div>
+      <div class="item"><span class="t">1</span><span class="d" style="white-space:normal"><b>Kokpit'e gönder:</b> telefondaki tüm kayıtlar tek dosya olur ve paylaşım menüsü açılır; dosyayı e-posta, WhatsApp, Drive veya Yakındaki Paylaşım ile bilgisayara gönderin. Masaüstünde Zaman Takip › Dosyadan Aktar ile açın; daha önce alınanlar tekrar eklenmez, eşleşmeyenlerde güvenilir kaynak esas alınır.</span><span></span></div>
       <div class="item"><span class="t">1b</span><span class="d" style="white-space:normal"><b>Paylaşım çalışmazsa — Kayıtları kopyala:</b> kayıtlar panoya metin olarak kopyalanır. Kendinize WhatsApp/e-posta ile mesaj olarak gönderin; masaüstünde Dosyadan Aktar › <b>Panodan yapıştır</b>'a yapıştırın.</span><span></span></div>
-      <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Hedefler, Jira işleri, izinler ve tüm geçmiş kayıtlar gelir (aynı kayıtlar tekrar eklenmez). Ana kaynak telefonken yalnızca Jira işleri ve telefonda hiç olmayan geçmiş günler alınır.</span><span></span></div>
+      <div class="item"><span class="t">2</span><span class="d" style="white-space:normal"><b>Masaüstünden al:</b> masaüstünde Zaman Takip › Telefona Gönder ile kaydedilen dosyayı seçin. Jira işleri, izinler ve tüm geçmiş kayıtlar gelir (aynı kayıtlar tekrar eklenmez); eşleşmeyenlerde güvenilir kaynak esas alınır. Telefon güvenilir seçiliyken hedefler değişmez.</span><span></span></div>
     </div>
     <div class="grid2">
       <button class="btn primary" type="button" id="send-file" style="grid-column:auto">Kokpit'e gönder</button>
@@ -1082,16 +1129,7 @@ function viewSync() {
       <div><span>Gönderilecek</span><b class="num">${pkg.sessions.length} giriş · ${pkg.breaks.length} mola · ${pkg.duties.length} görev · ${pkg.tasks.length} iş · ${pkg.leaves.length} izin</b></div>
     </div>
   </section>
-  ${isPhonePrimary() ? viewTargetEditor() : `<section class="panel">
-    <span class="label">Hedefler ${DATA.periods ? `(masaüstü: ${esc(P.name || '')})` : '(varsayılan; masaüstünden alınmadı)'}</span>
-    <div class="facts">
-      <div><span>Günlük hedef</span><b class="num">${hm(P.dailyMin * 60)}</b></div>
-      ${sat != null ? `<div><span>Cumartesi</span><b class="num">${hm(sat * 60)}</b></div>` : ''}
-      <div><span>En geç giriş / en erken çıkış</span><b class="num">${eb || '—'} / ${ea || '—'}</b></div>
-      <div><span>Haftalık hedef</span><b class="num">${hm(P.weeklyTarget * 60)}</b></div>
-      <div><span>Günlük mola hedefi</span><b class="num">${P.dailyBreakMin ? dur(P.dailyBreakMin) : '—'}</b></div>
-    </div>
-  </section>`}
+  ${viewTargetEditor()}
   <section class="panel">
     <details><summary class="label" style="cursor:pointer">Dosya içeriği</summary>
       <textarea class="code" id="export-preview" readonly>${esc(JSON.stringify(pkg, null, 1))}</textarea>
@@ -1105,17 +1143,20 @@ function viewSync() {
 }
 
 /* ---------- Alt sayfalar (sheet) ---------- */
+let sheetClose = null;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('sheet-bg') && sheetClose) sheetClose(); });
 function openSheet(html, bind) {
   const root = document.getElementById('sheet-root');
   root.innerHTML = `<div class="sheet-bg" id="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">${html}<button class="btn" type="button" id="sheet-close">Kapat</button></div></div>`;
   const close = () => { root.innerHTML = ''; };
   document.getElementById('sheet-bg').onclick = e => { if (e.target.id === 'sheet-bg') close(); };
   document.getElementById('sheet-close').onclick = close;
+  sheetClose = close;
   bind && bind(close);
 }
 function sheetTask() {
   openSheet(`<h3>Hangi iş üzerinde çalışıyorsun?</h3><p class="note">Jira'da sana atanan işler (masaüstünden eşitlenir).</p>
-    <div class="picker">${issues().map(([k, t]) => `<button type="button" data-issue="${k}"><b>${k}</b>${esc(t)}</button>`).join('')}</div>`,
+    <div class="picker">${issues().map(([k, t]) => `<button type="button" data-issue="${esc(k)}"><b>${esc(k)}</b>${esc(t)}</button>`).join('')}</div>`,
     close => document.querySelectorAll('[data-issue]').forEach(b => b.onclick = () => { close(); act('task', b.dataset.issue); }));
 }
 /* ---------- Gün sayfası: kayıtlar düzenlenir, silinir, yenisi eklenir (Lüfer "Kayıt Ekle / Düzenle") ---------- */
@@ -1249,7 +1290,7 @@ function sheetLeave(cur = null) {
 function render() {
   rollDay();
   const t = new Date();
-  document.getElementById('sample-badge').hidden = !!DATA.lastReceived;
+  document.getElementById('sample-badge').hidden = !isSample();
   document.getElementById('theme-btn').onclick = sheetTheme;
   document.getElementById('rem-btn').onclick = sheetReminders;
   document.getElementById('today-label').textContent = `${t.getDate()} ${MONTHS[t.getMonth()]} ${WD[weekday(TODAY)]}`;
@@ -1279,33 +1320,35 @@ function render() {
   bindInstall(view);
   const copyRec = document.getElementById('copy-records');
   if (copyRec) copyRec.onclick = () => {
-    const text = JSON.stringify(phonePackage());
     const done = () => { DATA.lastSent = `${TODAY}T${hm(Math.floor(nowMin()))}`; persist(); toast('Kayıtlar kopyalandı: kendinize mesaj olarak gönderin, masaüstünde Panodan yapıştır'); render(); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast('Kopyalanamadı; Dosya içeriği bölümünden metni seçip kopyalayın'));
-    else toast('Kopyalanamadı; Dosya içeriği bölümünden metni seçip kopyalayın');
+    const fail = () => toast('Kopyalanamadı; Dosya içeriği bölümünden metni seçip kopyalayın');
+    askTrustThen(() => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(JSON.stringify(phonePackage())).then(done, fail); else fail(); });
   };
   const copy = document.getElementById('copy-export');
   if (copy) copy.onclick = () => {
     const ta = document.getElementById('export-preview');
-    navigator.clipboard.writeText(ta.value).then(() => toast('Kopyalandı'), () => { ta.select(); toast('Metni seçtim; kopyalayabilirsiniz'); });
+    const pick = () => { ta.select(); toast('Metni seçtim; kopyalayabilirsiniz'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(() => toast('Kopyalandı'), pick); else pick();
   };
   const reset = document.getElementById('reset-demo');
   if (reset) reset.onclick = () => { if (!confirm('Telefondaki kayıtlar silinip örnek veri yüklensin mi?')) return; rng = 11; DATA = seed(); save(); toast('Örnek veri yüklendi'); render(); };
   const clear = document.getElementById('clear-data');
   if (clear) clear.onclick = () => { if (!confirm('Telefondaki tüm kayıtlar silinsin mi? Masaüstüne gönderilmemiş kayıtlar kaybolur.')) return;
-    DATA = { days: {}, leaves: [], periods: DATA.periods, issues: DATA.issues, lastReceived: DATA.lastReceived,
+    DATA = { days: {}, leaves: [], sample: false, periods: DATA.periods, issues: DATA.issues, lastReceived: DATA.lastReceived, reminders: DATA.reminders,
              primary: DATA.primary, primaryChangedAt: DATA.primaryChangedAt, primaryChangedBy: DATA.primaryChangedBy }; save(); toast('Kayıtlar silindi'); render(); };
+  const fresh = document.getElementById('start-fresh');
+  if (fresh) fresh.onclick = startFresh;
   const send = document.getElementById('send-file');
-  if (send) send.onclick = sendToDesktop;
+  if (send) send.onclick = () => askTrustThen(sendToDesktop);
   document.querySelectorAll('[data-primary]').forEach(b => b.onclick = () => setPrimary(b.dataset.primary));
   const tgSave = document.getElementById('tg-save');
   if (tgSave) tgSave.onclick = saveTargets;
   const recv = document.getElementById('recv-file');
-  if (recv) recv.onchange = () => { if (recv.files[0]) receiveFromDesktop(recv.files[0]); };
+  if (recv) recv.onchange = () => { const f = recv.files[0]; recv.value = ''; if (f) receiveFromDesktop(f); };
 }
 render();
 checkReminders();
 // Canlı sayaç ve hatırlatmalar: her 30 saniyede denetle; Bugün sekmesi açıkken yeniden çiz
-setInterval(() => { checkReminders(); if (tab === 'bugun' && !document.getElementById('sheet-bg')) render(); }, 30000);
+setInterval(() => { checkReminders(); if (tab === 'bugun' && !document.getElementById('sheet-bg') && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) render(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); render(); } });
 </script>
