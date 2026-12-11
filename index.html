@@ -421,6 +421,18 @@ function leaveWeight(ds) {
   return Math.min(1, Math.round(w * 100) / 100);
 }
 const gun = n => String(Math.round(n * 100) / 100).replace('.', ',');
+// İznin tek toplamı (Kokpit leave_summary total_*): tam gün o günün normal aralığı kadar saat (hafta içi 10, cumartesi 6),
+// saatlik izin dönemin normal gününe oranla gün
+const spanMin = (a, b) => a && b ? Math.max(0, toMin(b) - toMin(a)) : 0;
+const normalDayMin = ds => { const P = periodFor(ds); return spanMin(P.workStart || P.entryBy, P.workEnd || P.exitAfter) || P.dailyMin * 60; };
+const leaveDayMin = ds => spanMin(...workTimes(ds)) || targetHours(ds) * 60;
+function leaveAmount(l) {
+  if (l.from) { const m = toMin(l.to) - toMin(l.from), base = normalDayMin(l.start); return { min: m, days: base ? m / base : 0 }; }
+  let min = 0, days = 0;
+  for (let d = l.start, i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) { min += leaveDayMin(d); days += leaveWeight(d); }
+  return { min, days };
+}
+const gunSaat = v => v.min ? `${gun(v.days)} gün · ${gun(v.min / 60)} sa` : '';
 function daySummary(ds) {
   const d = DATA.days[ds] || EMPTY_DAY();
   d.duties = d.duties || [];
@@ -708,7 +720,7 @@ function viewCalendar() {
 function leaveCard(l) {
   const now = l.start <= TODAY && TODAY <= l.end, n = l.from ? 0 : leaveDays(l), span = workSpan(l.start);
   const detail = l.from ? `${l.from}–${l.to} · ${dur(toMin(l.to) - toMin(l.from))}`
-    : l.end !== l.start ? `${gun(n)} iş günü · tam gün`
+    : l.end !== l.start ? gunSaat(leaveAmount(l)) || 'çalışma günü değil'
     : n ? `Tam gün${span ? ` · ${span}` : ''}${n < 1 ? ` · ${gun(n)} gün` : ''}` : 'Tam gün · çalışma günü değil';
   // Çok günlü izin tek güne benzemesin: tarih kutusu aralığı, etiket gün sayısını gösterir
   const multi = l.end !== l.start, sameMon = l.start.slice(0, 7) === l.end.slice(0, 7);
@@ -733,13 +745,14 @@ function leaveGroups(leaves) {
 }
 function leaveGroup(g, newestFirst) {
   if (g.items.length === 1) return leaveCard(g.items[0]);
-  const days = new Set(); let min = 0;
+  // Aynı güne denk gelen iki tam gün izin bir kez sayılır
+  const days = new Set(), sum = { min: 0, days: 0 };
   g.items.forEach(l => {
-    if (l.from) { min += toMin(l.to) - toMin(l.from); return; }
+    if (l.from) { const a = leaveAmount(l); sum.min += a.min; sum.days += a.days; return; }
     for (let d = l.start, i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) days.add(d);
   });
-  const dayN = [...days].reduce((a, d) => a + leaveWeight(d), 0);
-  const amount = [days.size ? `${gun(dayN)} iş günü` : '', min ? dur(min) : ''].filter(Boolean).join(' + ');
+  days.forEach(d => { sum.min += leaveDayMin(d); sum.days += leaveWeight(d); });
+  const amount = gunSaat(sum);
   const range = g.start.slice(0, 7) === g.end.slice(0, 7) ? `${+g.start.slice(8)} – ${dayMon(g.end)}` : `${dayMon(g.start)} – ${dayMon(g.end)}`;
   const items = newestFirst ? [...g.items].reverse() : g.items;
   return `<div class="lv-group" role="group" aria-label="Art arda izinler ${g.start} – ${g.end}">
@@ -750,11 +763,11 @@ function viewLeave() {
   const year = TODAY.slice(0, 4);
   const sums = {}, all = { days: 0, min: 0 };
   DATA.leaves.filter(l => l.start.startsWith(year) && l.status !== 'Reddedildi').forEach(l => {
-    const r = sums[l.kind] || (sums[l.kind] = { days: 0, min: 0 });
-    if (l.from) { const m = toMin(l.to) - toMin(l.from); r.min += m; all.min += m; }
-    else { const n = leaveDays(l); r.days += n; all.days += n; }
+    const r = sums[l.kind] || (sums[l.kind] = { days: 0, min: 0 }), a = leaveAmount(l);
+    r.min += a.min; r.days += a.days; all.min += a.min; all.days += a.days;
   });
-  const amount = v => `${v.days ? `${gun(v.days)} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}` || '—';
+  const amount = v => gunSaat(v) || '—';
+  const wk = addDays(TODAY, -weekday(TODAY)), fullH = gun(leaveDayMin(wk) / 60), satH = isWorkday(addDays(wk, 5)) ? gun(leaveDayMin(addDays(wk, 5)) / 60) : '';
   const groups = leaveGroups(DATA.leaves);
   const coming = groups.filter(g => g.end >= TODAY);
   const past = groups.filter(g => g.end < TODAY).reverse();
@@ -765,8 +778,9 @@ function viewLeave() {
   return `
   <section class="panel hero" aria-label="${year} izin özeti">
     <div class="row"><span class="label">${year} izinleri</span>${chip(`${Object.values(sums).length} tür`)}</div>
-    <div class="lv-total"><div><b>${gun(all.days)}</b><span>tam gün (iş günü)</span></div><div><b>${all.min ? hm(all.min) : '0'}</b><span>saatlik izin (saat)</span></div></div>
-    <div class="lv-kinds">${Object.entries(sums).sort((a, b) => (b[1].days * 600 + b[1].min) - (a[1].days * 600 + a[1].min)).map(([k, v]) =>
+    <div class="lv-total"><div><b>${gun(all.days)}</b><span>toplam gün</span></div><div><b>${gun(all.min / 60)}</b><span>toplam saat</span></div></div>
+    <p class="note" style="margin:0">Tam gün ve saatlik izinler tek toplamda: tam gün ${fullH} sa${satH && satH !== fullH ? `, cumartesi ${satH} sa` : ''} sayılır.</p>
+    <div class="lv-kinds">${Object.entries(sums).sort((a, b) => b[1].min - a[1].min).map(([k, v]) =>
       `<div class="lv-kind" style="--tone:${leaveTone(k)}"><i></i><span>${esc(k)}</span><b>${amount(v)}</b></div>`).join('') || '<p class="note">Bu yıl izin yok.</p>'}</div>
     <button class="btn primary" type="button" data-sheet="leave">İzin ekle</button>
   </section>
@@ -1028,7 +1042,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Ayarlar ekranında görünür
-const APP_BUILD = '2.1.1.39 / 20261211-1657';
+const APP_BUILD = '2.1.1.40 / 20261211-1701';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
