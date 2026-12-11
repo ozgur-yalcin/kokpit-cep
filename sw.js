@@ -5,7 +5,7 @@
  * Uygulama dosyası değişince VERSION artırılır (scripts/cep-yayinla.ps1); eski önbellekler silinir.
  * Bildirime dokunulunca uygulama öne getirilir.
  */
-const VERSION = 'kokpit-cep-20261210-2355';
+const VERSION = 'kokpit-cep-20261211-1636';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-maskable-192.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/icon.svg'];
 

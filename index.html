@@ -252,7 +252,12 @@ button.chip { border: 0; cursor: pointer; }
   border: 1px solid var(--line); border-left: 4px solid var(--tone); border-radius: 12px; background: var(--panel-2); }
 .lv-date { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
 .lv-date b { font-family: var(--font-num); font-size: 20px; }
-.lv-date small { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.lv-date small { font-size: 11px; color: var(--muted); text-transform: uppercase; white-space: nowrap; }
+.lv-card.multi { grid-template-columns: 62px 1fr auto; }
+.lv-card.multi .lv-date b { font-size: 16px; white-space: nowrap; }
+.lv-group { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 14px; }
+.lv-ghead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 0 4px; font-size: 13px; }
+.lv-ghead span { color: var(--muted); font-size: 12px; }
 .lv-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lv-body b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lv-body small { color: var(--muted); font-size: 12px; }
@@ -687,12 +692,42 @@ function viewCalendar() {
 function leaveCard(l) {
   const now = l.start <= TODAY && TODAY <= l.end, n = l.from ? 0 : leaveDays(l), span = workSpan(l.start);
   const detail = l.from ? `${l.from}–${l.to} · ${dur(toMin(l.to) - toMin(l.from))}`
-    : l.end !== l.start ? `${dayMon(l.start)} – ${dayMon(l.end)} · ${n} iş günü`
+    : l.end !== l.start ? `${n} iş günü · tam gün`
     : n ? `Tam gün${span ? ` · ${span}` : ''}` : 'Tam gün · çalışma günü değil';
-  return `<button type="button" class="lv-card" data-leave="${l.id}" style="--tone:${leaveTone(l.kind)}" aria-label="${esc(l.kind)} ${l.start} düzenle">
-    <span class="lv-date"><b>${+l.start.slice(8)}</b><small>${mon(l.start)}</small></span>
+  // Çok günlü izin tek güne benzemesin: tarih kutusu aralığı, etiket gün sayısını gösterir
+  const multi = l.end !== l.start, sameMon = l.start.slice(0, 7) === l.end.slice(0, 7);
+  const date = multi ? `<b>${+l.start.slice(8)}–${+l.end.slice(8)}</b><small>${sameMon ? mon(l.start) : `${mon(l.start)}–${mon(l.end)}`}</small>`
+    : `<b>${+l.start.slice(8)}</b><small>${mon(l.start)}</small>`;
+  return `<button type="button" class="lv-card ${multi ? 'multi' : ''}" data-leave="${l.id}" style="--tone:${leaveTone(l.kind)}" aria-label="${esc(l.kind)} ${l.start}${multi ? ` – ${l.end}` : ''} düzenle">
+    <span class="lv-date">${date}</span>
     <span class="lv-body"><b>${esc(l.kind)}</b><small>${detail}</small></span>
-    ${now ? chip('bugün', 'live') : l.start > TODAY ? chip('planlı', 'info') : chip(l.from ? 'saatlik' : 'tam gün')}</button>`;
+    ${now ? chip('bugün', 'live') : l.start > TODAY ? chip('planlı', 'info') : chip(l.from ? 'saatlik' : multi ? `${n} gün` : 'tam gün')}</button>`;
+}
+// Art arda günlere denk gelen izinler tek grupta toplanır; aradaki günler çalışma günü değilse (hafta sonu) zincir kopmaz
+function leaveGroups(leaves) {
+  const groups = [];
+  [...leaves].sort((a, b) => a.start.localeCompare(b.start) || (a.from || '').localeCompare(b.from || '')).forEach(l => {
+    const g = groups[groups.length - 1];
+    let next = g ? addDays(g.end, 1) : '';
+    for (let i = 0; g && i < 14 && next < l.start && !isWorkday(next); i++) next = addDays(next, 1);
+    if (g && l.start <= next) { g.items.push(l); if (l.end > g.end) g.end = l.end; }
+    else groups.push({ start: l.start, end: l.end, items: [l] });
+  });
+  return groups;
+}
+function leaveGroup(g, newestFirst) {
+  if (g.items.length === 1) return leaveCard(g.items[0]);
+  const days = new Set(); let min = 0;
+  g.items.forEach(l => {
+    if (l.from) { min += toMin(l.to) - toMin(l.from); return; }
+    for (let d = l.start, i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) days.add(d);
+  });
+  const amount = [days.size ? `${days.size} iş günü` : '', min ? dur(min) : ''].filter(Boolean).join(' + ');
+  const range = g.start.slice(0, 7) === g.end.slice(0, 7) ? `${+g.start.slice(8)} – ${dayMon(g.end)}` : `${dayMon(g.start)} – ${dayMon(g.end)}`;
+  const items = newestFirst ? [...g.items].reverse() : g.items;
+  return `<div class="lv-group" role="group" aria-label="Art arda izinler ${g.start} – ${g.end}">
+    <div class="lv-ghead"><b>${range}</b><span>${amount}${amount ? ' · ' : ''}${g.items.length} izin</span></div>
+    ${items.map(leaveCard).join('')}</div>`;
 }
 function viewLeave() {
   const year = TODAY.slice(0, 4);
@@ -703,12 +738,13 @@ function viewLeave() {
     else { const n = leaveDays(l); r.days += n; all.days += n; }
   });
   const amount = v => `${v.days ? `${v.days} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}` || '—';
-  const list = [...DATA.leaves].sort((a, b) => b.start.localeCompare(a.start) || (b.from || '').localeCompare(a.from || ''));
-  const coming = list.filter(l => l.end >= TODAY).reverse();
-  const past = list.filter(l => l.end < TODAY);
-  const thisYear = past.filter(l => l.start.startsWith(year));
+  const groups = leaveGroups(DATA.leaves);
+  const coming = groups.filter(g => g.end >= TODAY);
+  const past = groups.filter(g => g.end < TODAY).reverse();
+  const thisYear = past.filter(g => g.start.startsWith(year));
   const older = {};
-  past.filter(l => !l.start.startsWith(year)).forEach(l => (older[l.start.slice(0, 4)] = older[l.start.slice(0, 4)] || []).push(l));
+  past.filter(g => !g.start.startsWith(year)).forEach(g => (older[g.start.slice(0, 4)] = older[g.start.slice(0, 4)] || []).push(g));
+  const count = gs => gs.reduce((a, g) => a + g.items.length, 0);
   return `
   <section class="panel hero" aria-label="${year} izin özeti">
     <div class="row"><span class="label">${year} izinleri</span>${chip(`${Object.values(sums).length} tür`)}</div>
@@ -717,12 +753,12 @@ function viewLeave() {
       `<div class="lv-kind" style="--tone:${leaveTone(k)}"><i></i><span>${esc(k)}</span><b>${amount(v)}</b></div>`).join('') || '<p class="note">Bu yıl izin yok.</p>'}</div>
     <button class="btn primary" type="button" data-sheet="leave">İzin ekle</button>
   </section>
-  ${coming.length ? `<section class="panel"><span class="label">Bugün ve yaklaşan</span><div class="lv-list">${coming.map(leaveCard).join('')}</div></section>` : ''}
+  ${coming.length ? `<section class="panel"><span class="label">Bugün ve yaklaşan</span><div class="lv-list">${coming.map(g => leaveGroup(g, false)).join('')}</div></section>` : ''}
   <section class="panel">
     <span class="label">${year} · geçmiş</span>
-    <div class="lv-list">${thisYear.map(leaveCard).join('') || '<p class="note">Bu yıl geçmiş izin yok.</p>'}</div>
-    ${Object.keys(older).sort().reverse().map(y => `<details><summary class="label" style="cursor:pointer;padding:8px 0">${y} · ${older[y].length} izin</summary><div class="lv-list">${older[y].map(leaveCard).join('')}</div></details>`).join('')}
-    <p class="note">Düzeltmek veya silmek için bir izne dokunun. Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır.</p>
+    <div class="lv-list">${thisYear.map(g => leaveGroup(g, true)).join('') || '<p class="note">Bu yıl geçmiş izin yok.</p>'}</div>
+    ${Object.keys(older).sort().reverse().map(y => `<details><summary class="label" style="cursor:pointer;padding:8px 0">${y} · ${count(older[y])} izin</summary><div class="lv-list">${older[y].map(g => leaveGroup(g, true)).join('')}</div></details>`).join('')}
+    <p class="note">Düzeltmek veya silmek için bir izne dokunun. Art arda günlere denk gelen izinler birlikte gösterilir. Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır.</p>
   </section>`;
 }
 
@@ -975,7 +1011,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Ayarlar ekranında görünür
-const APP_BUILD = '2.1.1.35 / 20261210-2355';
+const APP_BUILD = '2.1.1.38 / 20261211-1636';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
