@@ -296,6 +296,7 @@ const SETTINGS = {
   dailyMin: 8.75,
   dayHours: { 5: 5 },                   // Cumartesi 5 sa
   weeklyTarget: 48.75, weeklyOvertime: 0,
+  workStart: '08:00', workEnd: '18:00',  // normal giriş / çıkış: tam gün izin bu aralıkta sayılır
   entryBy: '08:30', exitAfter: '18:00', dailyBreakMin: 60,
   dayTimes: { 5: ['08:30', '14:00'] }
 };
@@ -391,6 +392,7 @@ function periodFor(ds) {
   if (!p) return SETTINGS;
   return { name: p.name, workdays: p.workdays || '1111100', dailyMin: +p.daily_min_h || 0,
            dayHours: p.day_hours || {}, weeklyTarget: +p.weekly_target_h || 0, weeklyOvertime: +p.weekly_overtime_h || 0,
+           workStart: p.work_start || '', workEnd: p.work_end || '',
            entryBy: p.entry_by || '', exitAfter: p.exit_after || '', dayTimes: p.day_times || {}, dailyBreakMin: +p.daily_break_min || 0 };
 }
 
@@ -405,6 +407,20 @@ function times(ds) {
   const P = periodFor(ds), t = P.dayTimes[weekday(ds)];
   return t ? [t[0] || P.entryBy, t[1] || P.exitAfter] : [P.entryBy, P.exitAfter];
 }
+// Normal mesai aralığı (Kokpit work_times): tam gün izin bu saatler arasında sayılır. Normal saat yoksa en geç giriş /
+// en erken çıkış kullanılır; güne özel çıkış (ör. cumartesi 14:00) o günün normal çıkışıdır
+function workTimes(ds) {
+  const P = periodFor(ds), t = P.dayTimes[weekday(ds)] || [];
+  return [P.workStart || t[0] || P.entryBy, t[1] || P.workEnd || P.exitAfter];
+}
+// Tam gün iznin kaç gün sayıldığı (Kokpit leave_day_weight): günün normal aralığı / dönemin normal aralığı (cumartesi 0,6)
+function leaveWeight(ds) {
+  const P = periodFor(ds), span = (a, b) => a && b ? Math.max(0, toMin(b) - toMin(a)) : 0;
+  const base = span(P.workStart || P.entryBy, P.workEnd || P.exitAfter), day = span(...workTimes(ds));
+  const w = base && day ? day / base : P.dailyMin ? targetHours(ds) / P.dailyMin : 1;
+  return Math.min(1, Math.round(w * 100) / 100);
+}
+const gun = n => String(Math.round(n * 100) / 100).replace('.', ',');
 function daySummary(ds) {
   const d = DATA.days[ds] || EMPTY_DAY();
   d.duties = d.duties || [];
@@ -448,12 +464,12 @@ const STATUS = { ok: ['Hedefte', 'ok'], under: ['Az eksik', 'warn'], low: ['Eksi
   leave: ['İzinli', 'info'], progress: ['Devam ediyor', 'live'], off: ['Çalışma günü değil', ''], extra: ['Ek çalışma', 'info'], future: ['', ''] };
 const chip = (text, tone = '') => text ? `<span class="chip ${tone}">${text}</span>` : '';
 // Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır (hesapta günün hedefi kadar)
-const workSpan = ds => { const [a, b] = times(ds); return a && b ? `${a}–${b}` : ''; };
+const workSpan = ds => { const [a, b] = workTimes(ds); return a && b ? `${a}–${b}` : ''; };
 const isWorkday = ds => periodFor(ds).workdays[weekday(ds)] === '1';
 function leaveDays(l) {
   let n = 0, d = l.start;
-  for (let i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) n++;
-  return n;
+  for (let i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) n += leaveWeight(d);
+  return Math.round(n * 100) / 100;
 }
 const leaveTone = k => /Yıllık/.test(k) ? 'var(--accent)' : /Saatlik/.test(k) ? 'var(--blue)' : /Akademik/.test(k) ? 'var(--accent-2)'
   : /Tedavi|Hastalık|Rapor/.test(k) ? 'var(--bad)' : /Görev/.test(k) ? 'var(--ok)' : /Tatil|Telafi/.test(k) ? 'var(--warn)' : 'var(--muted)';
@@ -692,8 +708,8 @@ function viewCalendar() {
 function leaveCard(l) {
   const now = l.start <= TODAY && TODAY <= l.end, n = l.from ? 0 : leaveDays(l), span = workSpan(l.start);
   const detail = l.from ? `${l.from}–${l.to} · ${dur(toMin(l.to) - toMin(l.from))}`
-    : l.end !== l.start ? `${n} iş günü · tam gün`
-    : n ? `Tam gün${span ? ` · ${span}` : ''}` : 'Tam gün · çalışma günü değil';
+    : l.end !== l.start ? `${gun(n)} iş günü · tam gün`
+    : n ? `Tam gün${span ? ` · ${span}` : ''}${n < 1 ? ` · ${gun(n)} gün` : ''}` : 'Tam gün · çalışma günü değil';
   // Çok günlü izin tek güne benzemesin: tarih kutusu aralığı, etiket gün sayısını gösterir
   const multi = l.end !== l.start, sameMon = l.start.slice(0, 7) === l.end.slice(0, 7);
   const date = multi ? `<b>${+l.start.slice(8)}–${+l.end.slice(8)}</b><small>${sameMon ? mon(l.start) : `${mon(l.start)}–${mon(l.end)}`}</small>`
@@ -701,7 +717,7 @@ function leaveCard(l) {
   return `<button type="button" class="lv-card ${multi ? 'multi' : ''}" data-leave="${l.id}" style="--tone:${leaveTone(l.kind)}" aria-label="${esc(l.kind)} ${l.start}${multi ? ` – ${l.end}` : ''} düzenle">
     <span class="lv-date">${date}</span>
     <span class="lv-body"><b>${esc(l.kind)}</b><small>${detail}</small></span>
-    ${now ? chip('bugün', 'live') : l.start > TODAY ? chip('planlı', 'info') : chip(l.from ? 'saatlik' : multi ? `${n} gün` : 'tam gün')}</button>`;
+    ${now ? chip('bugün', 'live') : l.start > TODAY ? chip('planlı', 'info') : chip(l.from ? 'saatlik' : multi ? `${gun(n)} gün` : 'tam gün')}</button>`;
 }
 // Art arda günlere denk gelen izinler tek grupta toplanır; aradaki günler çalışma günü değilse (hafta sonu) zincir kopmaz
 function leaveGroups(leaves) {
@@ -722,7 +738,8 @@ function leaveGroup(g, newestFirst) {
     if (l.from) { min += toMin(l.to) - toMin(l.from); return; }
     for (let d = l.start, i = 0; i < 400 && d <= l.end; i++, d = addDays(d, 1)) if (isWorkday(d)) days.add(d);
   });
-  const amount = [days.size ? `${days.size} iş günü` : '', min ? dur(min) : ''].filter(Boolean).join(' + ');
+  const dayN = [...days].reduce((a, d) => a + leaveWeight(d), 0);
+  const amount = [days.size ? `${gun(dayN)} iş günü` : '', min ? dur(min) : ''].filter(Boolean).join(' + ');
   const range = g.start.slice(0, 7) === g.end.slice(0, 7) ? `${+g.start.slice(8)} – ${dayMon(g.end)}` : `${dayMon(g.start)} – ${dayMon(g.end)}`;
   const items = newestFirst ? [...g.items].reverse() : g.items;
   return `<div class="lv-group" role="group" aria-label="Art arda izinler ${g.start} – ${g.end}">
@@ -737,7 +754,7 @@ function viewLeave() {
     if (l.from) { const m = toMin(l.to) - toMin(l.from); r.min += m; all.min += m; }
     else { const n = leaveDays(l); r.days += n; all.days += n; }
   });
-  const amount = v => `${v.days ? `${v.days} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}` || '—';
+  const amount = v => `${v.days ? `${gun(v.days)} gün` : ''}${v.days && v.min ? ' + ' : ''}${v.min ? dur(v.min) : ''}` || '—';
   const groups = leaveGroups(DATA.leaves);
   const coming = groups.filter(g => g.end >= TODAY);
   const past = groups.filter(g => g.end < TODAY).reverse();
@@ -748,7 +765,7 @@ function viewLeave() {
   return `
   <section class="panel hero" aria-label="${year} izin özeti">
     <div class="row"><span class="label">${year} izinleri</span>${chip(`${Object.values(sums).length} tür`)}</div>
-    <div class="lv-total"><div><b>${all.days}</b><span>tam gün (iş günü)</span></div><div><b>${all.min ? hm(all.min) : '0'}</b><span>saatlik izin (saat)</span></div></div>
+    <div class="lv-total"><div><b>${gun(all.days)}</b><span>tam gün (iş günü)</span></div><div><b>${all.min ? hm(all.min) : '0'}</b><span>saatlik izin (saat)</span></div></div>
     <div class="lv-kinds">${Object.entries(sums).sort((a, b) => (b[1].days * 600 + b[1].min) - (a[1].days * 600 + a[1].min)).map(([k, v]) =>
       `<div class="lv-kind" style="--tone:${leaveTone(k)}"><i></i><span>${esc(k)}</span><b>${amount(v)}</b></div>`).join('') || '<p class="note">Bu yıl izin yok.</p>'}</div>
     <button class="btn primary" type="button" data-sheet="leave">İzin ekle</button>
@@ -758,7 +775,7 @@ function viewLeave() {
     <span class="label">${year} · geçmiş</span>
     <div class="lv-list">${thisYear.map(g => leaveGroup(g, true)).join('') || '<p class="note">Bu yıl geçmiş izin yok.</p>'}</div>
     ${Object.keys(older).sort().reverse().map(y => `<details><summary class="label" style="cursor:pointer;padding:8px 0">${y} · ${count(older[y])} izin</summary><div class="lv-list">${older[y].map(g => leaveGroup(g, true)).join('')}</div></details>`).join('')}
-    <p class="note">Düzeltmek veya silmek için bir izne dokunun. Art arda günlere denk gelen izinler birlikte gösterilir. Tam gün izin, o günün Ayarlar'daki mesai saatleri arasında izinli sayılır.</p>
+    <p class="note">Düzeltmek veya silmek için bir izne dokunun. Art arda günlere denk gelen izinler birlikte gösterilir. Tam gün izin, o günün Ayarlar'daki normal giriş–çıkış saatleri arasında sayılır; kısa gün (cumartesi) bu aralığa oranla kesirli gün düşer.</p>
   </section>`;
 }
 
@@ -1011,7 +1028,7 @@ function bindInstall(view) {
 /* ---------- Dosyayla eşitleme (masaüstü mobilesync.py ile aynı zarf) ---------- */
 const FORMAT = 'kokpit-cep';
 // Yayın etiketi: scripts/cep-yayinla.ps1 her yayında değiştirir; Ayarlar ekranında görünür
-const APP_BUILD = '2.1.1.38 / 20261211-1636';
+const APP_BUILD = '2.1.1.39 / 20261211-1657';
 function phonePackage() {
   const out = { format: FORMAT, version: 1, direction: 'telefon', app: 'Kokpit Cep', device: navigator.userAgent.slice(0, 80),
                 exported_at: `${TODAY}T${hm(Math.floor(nowMin()))}:00`, sessions: [], breaks: [], duties: [], tasks: [], leaves: [] };
@@ -1036,7 +1053,8 @@ function phonePackage() {
 // "Kokpit'e gönder" dosyası aynı değeri geri taşır, böylece masaüstündeki seçim değişmez.
 const trustChosen = () => !!DATA.primaryChangedAt;
 const phoneTrusted = () => trustChosen() && DATA.primary === 'phone';
-// Hedef düzenleme: bugünü kapsayan dönem güncellenir (yoksa varsayılandan oluşturulur)
+// Çalışma dönemleri: bugünü kapsayan dönem yoksa varsayılandan oluşturulur. Bir günü birden çok dönem kapsıyorsa en geç
+// başlayan geçerlidir (periodFor); böylece tarih aralıklı özel dönem (ör. Ramazan) süresiz dönemin üstüne biner
 function editablePeriod() {
   DATA.periods = DATA.periods || [];
   let p = DATA.periods.filter(x => (x.valid_from || '0000') <= TODAY && (!x.valid_to || TODAY <= x.valid_to))
@@ -1045,47 +1063,82 @@ function editablePeriod() {
     const S = SETTINGS;
     p = { name: 'Standart Mesai', valid_from: '2000-01-01', valid_to: null, daily_min_h: S.dailyMin, weekly_target_h: S.weeklyTarget,
           weekly_overtime_h: S.weeklyOvertime, workdays: S.workdays, tolerance_min: 15, day_hours: { ...S.dayHours },
+          work_start: S.workStart, work_end: S.workEnd,
           entry_by: S.entryBy, exit_after: S.exitAfter, day_times: { ...S.dayTimes }, daily_break_min: S.dailyBreakMin };
     DATA.periods.push(p);
   }
   return p;
 }
+const trDate = ds => ds.split('-').reverse().join('.');
 function viewTargetEditor() {
-  const P = periodFor(TODAY), sat = dayHourOf(P.dayHours[5]), st = P.dayTimes[5] || [];
+  const cur = editablePeriod();
+  const list = [...DATA.periods].sort((a, b) => (b.valid_from || '').localeCompare(a.valid_from || ''));
+  const row = p => {
+    const state = p === cur ? ['geçerli', 'live'] : p.valid_from > TODAY ? ['gelecek', 'info'] : p.valid_to && p.valid_to < TODAY ? ['bitti', ''] : ['kapsanıyor', ''];
+    const dates = p.valid_to ? `${trDate(p.valid_from)} – ${trDate(p.valid_to)}` : p.valid_from <= '2000-01-01' ? 'süresiz' : `${trDate(p.valid_from)} →`;
+    const a = p.work_start || p.entry_by, b = p.work_end || p.exit_after;
+    return `<button type="button" class="set-row" data-period="${DATA.periods.indexOf(p)}"><span>${esc(p.name || 'Dönem')}<small>${dates} · ${a && b ? `${a}–${b} · ` : ''}${(p.workdays || '').split('1').length - 1} gün · günlük ${gun(+p.daily_min_h || 0)} sa</small></span><span>${chip(state[0], state[1])} ›</span></button>`;
+  };
   return `
   <section class="panel">
     <h2>Çalışma saatleri ve hedefler</h2>
-    ${P.name ? `<span class="label">${esc(P.name)}</span>` : ''}
-    <div class="grid2 tg-grid">
-      <label class="field">Günlük hedef (saat)<input type="number" min="0" max="24" step="0.25" id="tg-daily" value="${P.dailyMin}"></label>
-      <label class="field">Haftalık hedef (saat)<input type="number" min="0" max="100" step="0.25" id="tg-weekly" value="${P.weeklyTarget}"></label>
-      <label class="field">En geç giriş<input type="time" id="tg-in" value="${esc(P.entryBy || '')}"></label>
-      <label class="field">En erken çıkış<input type="time" id="tg-out" value="${esc(P.exitAfter || '')}"></label>
-      <label class="field">Günlük mola hedefi (dk)<input type="number" min="0" step="5" id="tg-break" value="${P.dailyBreakMin || 0}"></label>
-      <label class="field">Haftalık ek mesai (saat)<input type="number" min="0" step="0.25" id="tg-ot" value="${P.weeklyOvertime || 0}"></label>
-      <label class="field">Cumartesi hedefi (saat; boş = günlük)<input type="number" min="0" max="24" step="0.25" id="tg-sat" value="${sat != null ? sat : ''}"></label>
-      <label class="field">Cumartesi çıkış<input type="time" id="tg-sat-out" value="${esc(st[1] || '')}"></label>
-    </div>
-    <span class="label">Çalışma günleri</span>
-    <div class="tg-days">${WD.map((d, i) => `<label><input type="checkbox" data-wd="${i}" ${P.workdays[i] === '1' ? 'checked' : ''}>${d}</label>`).join('')}</div>
-    <button class="btn primary" type="button" id="tg-save">Kaydet</button>
-    <p class="note">Geç giriş, erken çıkış ve tam gün izin bu saatlere göre hesaplanır. ${phoneTrusted() ? 'Bu ayarlar "Kokpit\'e gönder" dosyasıyla masaüstüne de gider.'
-      : '"Masaüstünden al" ile masaüstündeki hedefler buradakilerin yerine geçer.'}</p>
+    <div class="list">${list.map(row).join('')}</div>
+    <button class="btn" type="button" id="tg-add">Özel dönem ekle</button>
+    <p class="note">Düzenlemek için bir döneme dokunun. Belirli tarihlerde saatler değişiyorsa (ör. Ramazan: 07:30–17:00, 6 gün) başlangıç ve bitiş tarihli özel dönem ekleyin; o tarihlerde özel dönem geçerli olur. ${phoneTrusted() ? 'Dönemler "Kokpit\'e gönder" dosyasıyla masaüstüne de gider.'
+      : '"Masaüstünden al" ile masaüstündeki dönemler buradakilerin yerine geçer.'}</p>
   </section>`;
 }
-function saveTargets() {
-  const p = editablePeriod(), v = id => document.getElementById(id).value;
-  const num = (id, lo, hi) => { const x = parseFloat(v(id)); if (isNaN(x) || x < lo || x > hi) throw new Error('Geçersiz değer: ' + document.getElementById(id).parentElement.firstChild.textContent); return x; };
-  try {
-    p.daily_min_h = num('tg-daily', 0, 24); p.weekly_target_h = num('tg-weekly', 0, 100);
-    p.daily_break_min = num('tg-break', 0, 600); p.weekly_overtime_h = num('tg-ot', 0, 100);
-    p.entry_by = v('tg-in'); p.exit_after = v('tg-out');
-    p.workdays = [...document.querySelectorAll('[data-wd]')].map(c => c.checked ? '1' : '0').join('');
-    p.day_hours = { ...(p.day_hours || {}) }; p.day_times = { ...(p.day_times || {}) };
-    if (v('tg-sat') === '') delete p.day_hours[5]; else p.day_hours[5] = num('tg-sat', 0, 24);
-    if (v('tg-sat-out')) p.day_times[5] = [(p.day_times[5] || [])[0] || p.entry_by, v('tg-sat-out')]; else delete p.day_times[5];
-  } catch (e) { toast(e.message); return; }
-  save(); toast('Çalışma saatleri ve hedefler kaydedildi'); render();
+function sheetPeriod(cur = null) {
+  const base = cur || editablePeriod();
+  const P = cur || { ...base, name: '', valid_from: TODAY, valid_to: '' };
+  const sat = dayHourOf((P.day_hours || {})[5]), st = (P.day_times || {})[5] || [];
+  const tm = (id, label, v) => `<label class="field">${label}<input type="time" id="${id}" value="${esc(v || '')}"></label>`;
+  const nm = (id, label, v, step = '0.25') => `<label class="field">${label}<input type="number" min="0" step="${step}" id="${id}" value="${v ?? ''}"></label>`;
+  openSheet(`<h3>${cur ? 'Dönemi düzenle' : 'Özel dönem ekle'}</h3>
+    <form id="pd-form" class="lv-form">
+      <label class="field">Dönem adı<input id="pd-name" value="${esc(P.name || '')}" placeholder="ör. Ramazan 2027" required></label>
+      <div class="grid2"><label class="field">Başlangıç<input type="date" id="pd-from" value="${esc(P.valid_from || TODAY)}" required></label>
+        <label class="field">Bitiş (boş = süresiz)<input type="date" id="pd-to" value="${esc(P.valid_to || '')}"></label></div>
+      <span class="label">Giriş – çıkış</span>
+      <div class="grid2">${tm('pd-start', 'Normal giriş', P.work_start)}${tm('pd-end', 'Normal çıkış', P.work_end)}
+        ${tm('pd-in', 'En geç giriş', P.entry_by)}${tm('pd-out', 'En erken çıkış', P.exit_after)}</div>
+      <span class="label">Hedefler</span>
+      <div class="grid2">${nm('pd-daily', 'Günlük hedef (saat)', P.daily_min_h)}${nm('pd-weekly', 'Haftalık hedef (saat)', P.weekly_target_h)}
+        ${nm('pd-break', 'Günlük mola hedefi (dk)', P.daily_break_min || 0, '5')}${nm('pd-ot', 'Haftalık ek mesai (saat)', P.weekly_overtime_h || 0)}
+        ${nm('pd-sat', 'Cumartesi hedefi (saat; boş = günlük)', sat != null ? sat : '')}${tm('pd-sat-out', 'Cumartesi çıkış', st[1])}</div>
+      <span class="label">Çalışma günleri</span>
+      <div class="tg-days">${WD.map((d, i) => `<label><input type="checkbox" data-pwd="${i}" ${(P.workdays || '1111100')[i] === '1' ? 'checked' : ''}>${d}</label>`).join('')}</div>
+      <p class="note">Tam gün izin normal giriş–çıkış arasında sayılır; cumartesi gibi kısa gün bu aralığa oranla kesirli gün düşer (08:00–18:00 normalde 08:00–14:00 cumartesi = 0,6 gün). Geç giriş "en geç giriş"ten, erken çıkış "en erken çıkış"tan sonra/önce sayılır; boş bırakılan kontrol yapılmaz.</p>
+      <button class="btn primary" type="submit">${cur ? 'Güncelle' : 'Kaydet'}</button>
+      ${cur && DATA.periods.length > 1 ? '<button class="btn danger" type="button" id="pd-delete">Dönemi sil</button>' : ''}
+    </form>`, close => {
+    const v = id => document.getElementById(id).value;
+    const del = document.getElementById('pd-delete');
+    if (del) del.onclick = () => {
+      if (!confirm(`"${cur.name || 'Dönem'}" silinsin mi?`)) return;
+      DATA.periods = DATA.periods.filter(x => x !== cur); save(); close(); toast('Dönem silindi'); render();
+    };
+    document.getElementById('pd-form').onsubmit = e => {
+      e.preventDefault();
+      const num = (id, label, lo, hi) => { const x = parseFloat(v(id)); if (isNaN(x) || x < lo || x > hi) throw new Error('Geçersiz değer: ' + label); return x; };
+      const p = { ...P };
+      try {
+        p.name = v('pd-name').trim(); p.valid_from = v('pd-from'); p.valid_to = v('pd-to') || null;
+        if (!p.name || !p.valid_from) throw new Error('Dönem adı ve başlangıç tarihi gerekli');
+        if (p.valid_to && p.valid_to < p.valid_from) throw new Error('Bitiş tarihi başlangıçtan önce olamaz');
+        p.work_start = v('pd-start'); p.work_end = v('pd-end'); p.entry_by = v('pd-in'); p.exit_after = v('pd-out');
+        if (p.work_start && p.work_end && p.work_end <= p.work_start) throw new Error('Normal çıkış normal girişten sonra olmalı');
+        p.daily_min_h = num('pd-daily', 'günlük hedef', 0, 24); p.weekly_target_h = num('pd-weekly', 'haftalık hedef', 0, 100);
+        p.daily_break_min = num('pd-break', 'mola hedefi', 0, 600); p.weekly_overtime_h = num('pd-ot', 'ek mesai', 0, 100);
+        p.workdays = [...document.querySelectorAll('[data-pwd]')].map(c => c.checked ? '1' : '0').join('');
+        p.day_hours = { ...(P.day_hours || {}) }; p.day_times = { ...(P.day_times || {}) };
+        if (v('pd-sat') === '') delete p.day_hours[5]; else p.day_hours[5] = num('pd-sat', 'cumartesi hedefi', 0, 24);
+        if (v('pd-sat-out')) p.day_times[5] = [p.entry_by, v('pd-sat-out')]; else delete p.day_times[5];
+      } catch (err) { toast(err.message); return; }
+      if (cur) DATA.periods[DATA.periods.indexOf(cur)] = p; else DATA.periods.push(p);
+      save(); close(); toast(cur ? 'Dönem güncellendi' : `Özel dönem eklendi: ${p.name}`); render();
+    };
+  });
 }
 function sendToDesktop() {
   let p;
@@ -1346,7 +1399,7 @@ function sheetLeave(cur = null) {
       document.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind));
       $('lv-end-wrap').hidden = hourly; $('lv-start-label').textContent = hourly ? 'Tarih' : 'Başlangıç';
       const s = $('lv-start').value, e = hourly ? s : $('lv-end').value;
-      const [a, b] = s ? times(s) : ['', ''];
+      const [a, b] = s ? workTimes(s) : ['', ''];
       const f = $('lv-from'), t = $('lv-to'), sum = $('lv-sum');
       // Tam gün: saatler kapalıdır ve o günün Ayarlar'daki mesai saatlerini gösterir
       f.disabled = t.disabled = !hourly;
@@ -1364,8 +1417,8 @@ function sheetLeave(cur = null) {
       else {
         const n = leaveDays({ start: s, end: e });
         text = !n ? 'Seçilen gün çalışma günü değil; izin hesaba katılmaz'
-          : s === e ? `${dayMon(s)} ${WD[weekday(s)]} · ${a && b ? `mesai saatleri ${a}–${b} arası ` : ''}<b>tam gün</b> izinli sayılır`
-          : `${dayMon(s)} – ${dayMon(e)} · <b>${n} iş günü</b>, her gün kendi mesai saatleri arasında izinli sayılır`;
+          : s === e ? `${dayMon(s)} ${WD[weekday(s)]} · ${a && b ? `mesai saatleri ${a}–${b} arası ` : ''}<b>${n < 1 ? `${gun(n)} gün` : 'tam gün'}</b> izinli sayılır`
+          : `${dayMon(s)} – ${dayMon(e)} · <b>${gun(n)} iş günü</b>, her gün kendi mesai saatleri arasında izinli sayılır`;
       }
       sum.innerHTML = text; sum.classList.toggle('bad', bad);
     };
@@ -1451,8 +1504,9 @@ function render() {
   const setTheme = document.getElementById('set-theme'), setRem = document.getElementById('set-rem');
   if (setTheme) setTheme.onclick = sheetTheme;
   if (setRem) setRem.onclick = sheetReminders;
-  const tgSave = document.getElementById('tg-save');
-  if (tgSave) tgSave.onclick = saveTargets;
+  const tgAdd = document.getElementById('tg-add');
+  if (tgAdd) tgAdd.onclick = () => sheetPeriod();
+  document.querySelectorAll('[data-period]').forEach(b => b.onclick = () => sheetPeriod(DATA.periods[+b.dataset.period]));
   const recv = document.getElementById('recv-file');
   if (recv) recv.onchange = () => { const f = recv.files[0]; recv.value = ''; if (f) receiveFromDesktop(f); };
 }
